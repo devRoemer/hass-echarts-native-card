@@ -158,7 +158,7 @@ ECharts is Apache 2.0, so it could be bundled; it is loaded separately anyway, s
 
 - ha-form for the card options, code field for `echarts`, live preview.
 - Entity picker per series with name, how to draw it (line, area = line + `areaStyle`, bar, scatter) and color (`itemStyle.color`); for a pie the slices are the rows (a slice with its own color becomes `{value: reference, itemStyle}`). Series without a data reference are edited in YAML.
-- Chart type dropdown: sets how every series is drawn (or shows "mixed"); for a pie: pie or donut (`radius`). Switching between time charts and pies stays YAML.
+- No chart type of its own: like ECharts, each series has its type ("Draw as"); a new series is drawn like the others when they are all drawn the same way, else as a line. For a pie, a donut switch sets or removes its `radius`. Switching between time charts and pies stays YAML.
 - Title (`echarts.title.text`, only when it is plain text; a live title stays YAML).
 - Texts in the HA language (`src/localize.ts`, English and German; other languages fall back to English): editor, the card's own warnings and ECharts' toolbox texts via the locale.
 

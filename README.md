@@ -63,8 +63,8 @@ There is one ECharts version per browser page. The first one loaded wins.
 
 ## Step by step: your first chart
 
-The card editor has fields for the card options, the title and the chart type, an entity picker per series (with
-name, how to draw it and color) and a YAML field for the rest of the chart. The editor, the card's warnings and the
+The card editor has fields for the card options and the title, an entity picker per series (with name, how to draw
+it and color; a pie gets a donut switch) and a YAML field for the rest of the chart. The editor, the card's warnings and the
 chart toolbox speak English and German. Switch to the code editor to paste the examples below; replace the entity IDs
 with your own.
 
