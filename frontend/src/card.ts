@@ -29,6 +29,8 @@ const ZOOM_SETTLE = 250;
  * zooms and pans only within the axis extent. Each settled zoom or pan loads and pads again.
  */
 const PAN_PADDING = 0.5;
+/** After a touch ends, the tooltip is hidden again after this long (past ECharts' tooltip throttle). */
+const TOUCH_TIP_SETTLE = 300;
 
 export class HassEChartsNativeCard extends LitElement {
   static override properties = {
@@ -204,12 +206,16 @@ export class HassEChartsNativeCard extends LitElement {
       // ECharts handles clicks on the chart itself (with the series index); this catches the rest of the card.
       if (this.gesture?.consumeHold()) e.stopPropagation();
     }, true);
-    // ECharts keeps a tooltip opened by touch until the next touch; like Apex, it goes when the finger lifts.
-    const hideTip = () =>
-      window.setTimeout(() => {
-        this.chart?.dispatchAction({ type: "hideTip" });
-        this.chart?.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
-      });
+    // ECharts keeps a tooltip opened by touch until the next touch; like Apex, it goes when the finger lifts. Once
+    // more a moment later: ECharts throttles the tooltip, so the last move can still show it after the lift.
+    const hide = () => {
+      this.chart?.dispatchAction({ type: "hideTip" });
+      this.chart?.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+    };
+    const hideTip = () => {
+      window.setTimeout(hide);
+      window.setTimeout(hide, TOUCH_TIP_SETTLE);
+    };
     container.addEventListener("touchend", hideTip, { passive: true });
     container.addEventListener("touchcancel", hideTip, { passive: true });
     this.observe();
@@ -317,6 +323,7 @@ export class HassEChartsNativeCard extends LitElement {
     clearTimeout(this.rangeTimer);
     clearTimeout(this.firstDataTimer);
     clearTimeout(this.zoomTimer);
+    this.zoomTimer = undefined;
     clearInterval(this.refreshTimer);
   }
 
@@ -431,7 +438,12 @@ export class HassEChartsNativeCard extends LitElement {
     const same = !win || !range || (Math.abs(win.min - range.start) < 1000 && Math.abs(win.max - range.end) < 1000);
     this.view = same ? undefined : { start: win!.min, end: win!.max };
     clearTimeout(this.zoomTimer);
-    this.zoomTimer = win ? window.setTimeout(() => this.applyZoom(), ZOOM_SETTLE) : undefined;
+    this.zoomTimer = win
+      ? window.setTimeout(() => {
+          this.zoomTimer = undefined;
+          this.applyZoom();
+        }, ZOOM_SETTLE)
+      : undefined;
     if (!win) this.applyZoom();
   }
 

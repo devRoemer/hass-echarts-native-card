@@ -649,8 +649,15 @@ test("a fixed span shows its whole extent, so today's daily bar is not cut at th
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
+  /**
+   * Stops the page clock where it is: ECharts only turns a touch into a click when it ends within 300 ms by
+   * Date.now(), and the installed clock runs in real time, which a busy machine stretches. Paused, only runFor moves it.
+   */
+  const pauseClock = async (page: Page) => page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+
   const touch = async (page: Page, index: number, steps: { dx: number; dy: number; wait?: number }[]) => {
     const plot = await plotBox(page, index);
+    await pauseClock(page);
     const x0 = plot.x + plot.width / 2;
     const y0 = plot.y + plot.height / 2;
     const cdp = await page.context().newCDPSession(page);
@@ -693,6 +700,7 @@ test.describe("touch", () => {
         return !!div && div.style.display !== "none" && div.style.visibility !== "hidden" && div.style.opacity !== "0";
       }, index);
     const plot = await plotBox(page, index);
+    await pauseClock(page);
     const cdp = await page.context().newCDPSession(page);
     const at = { x: plot.x + plot.width / 2, y: plot.y + plot.height / 2 };
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
@@ -700,7 +708,10 @@ test.describe("touch", () => {
     await page.clock.runFor(200);
     expect(await tip()).toBe(true);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await page.clock.runFor(200);
+    await page.clock.runFor(100);
+    // Hidden at once, and still hidden once ECharts' throttled update of the last move has run.
+    expect(await tip()).toBe(false);
+    await page.clock.runFor(500);
     expect(await tip()).toBe(false);
   });
 
@@ -787,6 +798,7 @@ test("panning moves the zoomed window, also into the time before the span", asyn
   const unzoomed = await xWindow(page, index);
   expect(unzoomed.first).toBeLessThan(unzoomed.spanStart - 6 * 3_600_000);
   const plot = await plotBox(page, index);
+  const trail: unknown[] = [];
   for (let n = 0; n < 4; n++) {
     await page.mouse.move(plot.x + plot.width * 0.2, plot.y + plot.height / 2);
     await page.mouse.down();
@@ -794,11 +806,14 @@ test("panning moves the zoomed window, also into the time before the span", asyn
     await page.mouse.up();
     await page.clock.runFor(300);
     await settle(page, index);
+    const w = await xWindow(page, index);
+    trail.push([w.min - unzoomed.spanStart, w.extentMin - unzoomed.spanStart, w.zoomed]);
   }
+
   const end = await xWindow(page, index);
   expect(end.zoomed).toBe(true);
   expect(end.max - end.min).toBeCloseTo(unzoomed.max - unzoomed.min, -5);
-  expect(end.min).toBeLessThan(unzoomed.spanStart - 24 * 3_600_000);
+  expect(end.min, `window start after each drag (relative to the span start): ${JSON.stringify(trail)}`).toBeLessThan(unzoomed.spanStart - 24 * 3_600_000);
   // The data reaches past the window, so the next drag can go on.
   expect(end.first).toBeLessThan(end.min);
   expectNoErrors(errors);

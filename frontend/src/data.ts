@@ -356,6 +356,8 @@ export class PastData {
   /** What is loaded or loading (fetch time), and whether it came from statistics. */
   private loaded?: { from: number; to: number; statistics: boolean };
   private request = 0;
+  /** A request is on its way. */
+  loading = false;
 
   constructor(
     private hass: () => HomeAssistant,
@@ -379,6 +381,7 @@ export class PastData {
     if (l && l.statistics === statistics && l.from <= from && l.to >= to) return;
     this.loaded = { from, to, statistics };
     const request = ++this.request;
+    this.loading = true;
     try {
       const samples = await this.fetch(from, to, viewLength, statistics);
       if (request !== this.request) return;
@@ -387,6 +390,8 @@ export class PastData {
     } catch (e) {
       if (request === this.request) this.loaded = undefined;
       console.warn("hass-echarts-native-card: loading data before the span failed", e);
+    } finally {
+      if (request === this.request) this.loading = false;
     }
   }
 

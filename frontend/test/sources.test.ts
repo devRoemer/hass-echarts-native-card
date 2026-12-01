@@ -408,9 +408,11 @@ describe("PastData", () => {
     const past = new PastData(() => hass, ref({}), NOW - D, onChange);
     const loading = past.load(NOW - 2 * D, NOW, D);
     await flush();
+    expect(past.loading).toBe(true);
     expect(hass.subs[0]).toMatchObject({ entity_ids: ["sensor.a"], end_time: new Date(NOW - D).toISOString() });
     hass.emit({ states: { "sensor.a": [{ s: "7", lu: (NOW - 2 * D) / 1000 }] } });
     await loading;
+    expect(past.loading).toBe(false);
     expect(past.samples).toEqual([[NOW - 2 * D, 7]]);
     expect(hass.unsubs).toBe(1);
     // Inside what is loaded: nothing to do.

@@ -41,6 +41,9 @@ export async function settle(page: Page, index: number, maxMs = 10_000): Promise
       const sources = [...el.sources.values()];
       // Live data waits for the next pixel of the chart (up to a minute on long spans); that counts as settled.
       const dataPaced = el.renderTimer !== undefined && !el.dirtyOptions && !el.urgentData && el.renderAt - Date.now() > 1500;
+      // A zoom or pan that has not settled yet (ZOOM_SETTLE), or data before the span on its way, still redraws.
+      if (el.zoomTimer !== undefined) return false;
+      if ([...el.past.values()].some((loaders: any[]) => loaders.some((l) => l.loading))) return false;
       return sources.every((s: any) => s.loaded) && !el.rendering && !el.dirtyOptions && (dataPaced || (el.renderTimer === undefined && !el.dirtyData));
     }, index);
     if (done) return;
