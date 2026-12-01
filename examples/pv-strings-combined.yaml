@@ -1,0 +1,28 @@
+# Two PV strings added up into one series (combine), with each string as a thin line.
+type: custom:hass-echarts-native-card
+span: 24h
+echarts:
+  series:
+    - name: PV total
+      type: line
+      areaStyle:
+        opacity: 0.35
+      lineStyle:
+        width: 2
+      data:
+        ha_entity:
+          - sensor.pv_east_power
+          - sensor.pv_west_power
+        combine: sum
+    - name: East
+      type: line
+      lineStyle:
+        width: 1
+      data:
+        ha_entity: sensor.pv_east_power
+    - name: West
+      type: line
+      lineStyle:
+        width: 1
+      data:
+        ha_entity: sensor.pv_west_power

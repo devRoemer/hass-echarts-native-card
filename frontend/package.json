@@ -1,0 +1,31 @@
+{
+  "name": "hass-echarts-native-card",
+  "version": "0.1.0",
+  "description": "Home Assistant card that passes ECharts options through 1:1 and feeds them with Home Assistant data",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "dev": "vite --config vite.dev.config.ts",
+    "test": "vitest run --coverage",
+    "test:e2e": "playwright test",
+    "test:all": "npm test && npm run test:e2e",
+    "typecheck": "tsc --noEmit",
+    "docs:screenshot": "playwright test --config playwright.docs.config.ts"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "lit": "^3.3.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22.20.7",
+    "@vitest/coverage-v8": "^3.2.7",
+    "echarts": "^6.1.0",
+    "happy-dom": "^15.11.7",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7",
+    "yaml": "^2.9.1"
+  },
+  "private": true,
+  "type": "module"
+}

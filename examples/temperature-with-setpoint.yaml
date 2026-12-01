@@ -1,0 +1,29 @@
+# Living room temperature with its current value as the title, the hourly outdoor average and the setpoint as a line.
+type: custom:hass-echarts-native-card
+span: 24h
+echarts:
+  title:
+    text:
+      ha_entity: sensor.living_room_temperature
+  series:
+    - name: Living room
+      type: line
+      areaStyle: {}
+      data:
+        ha_entity: sensor.living_room_temperature
+      markLine:
+        symbol: none
+        lineStyle:
+          color: var(--warning-color)
+        label:
+          formatter: Setpoint
+        data:
+          - yAxis:
+              ha_entity: input_number.setpoint
+    - type: line
+      areaStyle: {}
+      data:
+        ha_entity: sensor.outdoor_temperature
+        group:
+          every: 1h
+          func: avg

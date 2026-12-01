@@ -1,0 +1,25 @@
+# Energy per hour today, with yesterday next to it for comparison.
+type: custom:hass-echarts-native-card
+span:
+  start: day
+echarts:
+  series:
+    - name: Today
+      type: bar
+      itemStyle:
+        color: var(--primary-color)
+      data:
+        ha_entity: sensor.grid_energy
+        source: statistics
+        period: hour
+        stat: change
+    - name: Yesterday
+      type: bar
+      itemStyle:
+        color: "#9e9e9e"
+      data:
+        ha_entity: sensor.grid_energy
+        source: statistics
+        period: hour
+        stat: change
+        offset: -1d

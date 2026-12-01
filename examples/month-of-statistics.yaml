@@ -1,0 +1,10 @@
+# 30 days: the recent part comes from history, the older part from long-term statistics.
+type: custom:hass-echarts-native-card
+span: 30d
+echarts:
+  series:
+    - type: line
+      lineStyle:
+        width: 1.5
+      data:
+        ha_entity: sensor.outdoor_temperature

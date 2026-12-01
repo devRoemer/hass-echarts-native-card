@@ -1,0 +1,20 @@
+# The hourly temperature forecast for the next 48 hours from weather.get_forecasts (source: service + map).
+type: custom:hass-echarts-native-card
+span:
+  start: hour
+  duration: 48h
+echarts:
+  series:
+    - name: Forecast
+      type: line
+      smooth: true
+      data:
+        ha_entity: weather.home
+        source: service
+        service: weather.get_forecasts
+        service_data:
+          type: hourly
+        map: "EVAL:(response) => response['weather.home'].forecast.map((f) => [f.datetime, f.temperature])"
+  yAxis:
+    axisLabel:
+      formatter: "EVAL:(v) => v.toFixed(0) + ' °C'"

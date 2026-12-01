@@ -1,0 +1,290 @@
+// @vitest-environment happy-dom
+// ECharts loader (page global, echarts_url, conflicts, missing) and the editor's config-changed events.
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { localize } from "../src/localize";
+import { hexToRgb, seriesKind, withKind } from "../src/editor";
+
+/** Scripts the loader adds; not inserted, so happy-dom does not fetch them. Tests fire load/error themselves. */
+let scripts: HTMLScriptElement[] = [];
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.restoreAllMocks();
+  delete (window as any).echarts;
+  scripts = [];
+  vi.spyOn(document.head, "appendChild").mockImplementation((node) => {
+    scripts.push(node as HTMLScriptElement);
+    return node;
+  });
+});
+
+describe("loadECharts", () => {
+  it("uses an ECharts already on the page", async () => {
+    const lib = { init() {} };
+    (window as any).echarts = lib;
+    const { loadECharts } = await import("../src/echarts-loader");
+    expect((await loadECharts()).echarts).toBe(lib);
+    expect((await loadECharts("/local/x.js")).warning).toBeUndefined();
+  });
+
+  it("echarts_url wins over an ECharts another card put on the page, which stays in place", async () => {
+    const old = { name: "old" };
+    const ours = { name: "ours" };
+    (window as any).echarts = old;
+    const { loadECharts } = await import("../src/echarts-loader");
+    const p = loadECharts("/local/a.js");
+    await Promise.resolve();
+    (window as any).echarts = ours;
+    scripts[0].dispatchEvent(new Event("load"));
+    expect((await p).echarts).toBe(ours);
+    expect((window as any).echarts).toBe(old);
+  });
+
+  it("explains how to install ECharts when nothing provides it", async () => {
+    const { loadECharts } = await import("../src/echarts-loader");
+    await expect(loadECharts()).rejects.toThrow(/integration.*echarts_url/);
+  });
+
+  it("loads echarts_url once and warns about a different one", async () => {
+    const { loadECharts } = await import("../src/echarts-loader");
+    const first = loadECharts("/local/a.js");
+    const script = scripts[0];
+    expect(script.getAttribute("src")).toBe("/local/a.js");
+    (window as any).echarts = {};
+    script.dispatchEvent(new Event("load"));
+    await first;
+    const second = await loadECharts("/local/b.js");
+    expect(second.warning).toContain("echarts_url /local/b.js ignored");
+    expect(second.ignored).toEqual({ url: "/local/b.js", loaded: "/local/a.js" });
+    expect(scripts).toHaveLength(1);
+  });
+
+  it("reports a script that fails or defines nothing, and retries later", async () => {
+    const { loadECharts } = await import("../src/echarts-loader");
+    const p = loadECharts("/local/missing.js");
+    scripts[0].dispatchEvent(new Event("error"));
+    await expect(p).rejects.toThrow("could not load ECharts from /local/missing.js");
+    const q = loadECharts("/local/empty.js");
+    scripts[1].dispatchEvent(new Event("load"));
+    await expect(q).rejects.toThrow("did not define window.echarts");
+  });
+
+  it("finds the integration's ECharts version on the module URL", async () => {
+    const { defaultEChartsUrl, integrationEChartsUrl } = await import("../src/echarts-loader");
+    // In tests the module URL has no ?echarts=, like a card loaded without the integration.
+    expect(defaultEChartsUrl()).toBeUndefined();
+    expect(integrationEChartsUrl("6.1.0")).toBe("/hass_echarts_native_card/echarts/echarts-6.1.0.js");
+  });
+});
+
+describe("editor", () => {
+  beforeEach(() => vi.restoreAllMocks());
+
+  async function editor(config: Record<string, unknown>) {
+    await import("../src/editor");
+    const el = document.createElement("hass-echarts-native-card-editor") as any;
+    el.hass = { states: {} };
+    el.setConfig(config);
+    document.body.appendChild(el);
+    await el.updateComplete;
+    const events: any[] = [];
+    el.addEventListener("config-changed", (e: CustomEvent) => events.push(e.detail.config));
+    return { el, events };
+  }
+
+  it("writes form values and drops defaults", async () => {
+    const { el, events } = await editor({ type: "custom:hass-echarts-native-card", echarts: { series: [] } });
+    el.formChanged(new CustomEvent("value-changed", { detail: { value: { span: "7d", refresh: "live", time_zone: "auto" } } }));
+    expect(events.at(-1)).toEqual({ type: "custom:hass-echarts-native-card", span: "7d", echarts: { series: [] } });
+    el.formChanged(new CustomEvent("value-changed", { detail: { value: { span: "", refresh: "5m", time_zone: "server" } } }));
+    expect(events.at(-1)).toEqual({ type: "custom:hass-echarts-native-card", refresh: "5m", time_zone: "server", echarts: { series: [] } });
+  });
+
+  it("keeps an aligned span object the form cannot show", async () => {
+    const { el, events } = await editor({ type: "x", span: { start: "day" }, echarts: {} });
+    expect(el.formData.span).toBeUndefined();
+    el.formChanged(new CustomEvent("value-changed", { detail: { value: { refresh: "manual" } } }));
+    expect(events.at(-1).span).toEqual({ start: "day" });
+  });
+
+  it("takes valid ECharts YAML, ignores invalid, shows config errors", async () => {
+    const { el, events } = await editor({ type: "x", echarts: {} });
+    el.optionsChanged(new CustomEvent("value-changed", { detail: { value: { xAxis: { type: "time" } }, isValid: true } }));
+    expect(events.at(-1).echarts).toEqual({ xAxis: { type: "time" } });
+    el.optionsChanged(new CustomEvent("value-changed", { detail: { value: undefined, isValid: false } }));
+    expect(events).toHaveLength(1);
+    el.emit({ type: "x", foo: 1, echarts: {} });
+    expect(el._error).toContain("foo");
+  });
+
+  it("lists the series with an entity picker and writes name, type and entity into echarts.series", async () => {
+    const { el, events } = await editor({
+      type: "x",
+      echarts: { series: [{ name: "Old", data: { ha_entity: "sensor.a", group: { every: "1h", func: "avg" } } }, { type: "bar", data: [1, 2] }] },
+    });
+    const rows = el.shadowRoot.querySelectorAll(".row");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector("ha-form").data).toEqual({ entity: "sensor.a", name: "Old", type: "line" });
+    const typeField = rows[0].querySelector("ha-form").schema[1].schema[1];
+    expect(typeField.selector.select.options.map((o: any) => o.value)).toEqual(["line", "area", "bar", "scatter"]);
+    expect(rows[1].textContent).toContain("edit it in YAML");
+    const yaml = el.shadowRoot.querySelector("ha-yaml-editor");
+    yaml.setValue = vi.fn();
+    rows[0].querySelector("ha-form").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.b", name: "", type: "area" } } }));
+    expect(events.at(-1).echarts.series[0]).toEqual({ type: "line", areaStyle: {}, data: { ha_entity: "sensor.b", group: { every: "1h", func: "avg" } } });
+    expect(yaml.setValue).toHaveBeenCalledWith(events.at(-1).echarts);
+  });
+
+  it("draws a series as line, area, bar or points, keeping a type from YAML in the list", () => {
+    expect(seriesKind({})).toBe("line");
+    expect(seriesKind({ type: "line", areaStyle: { opacity: 0.3 } })).toBe("area");
+    expect(seriesKind({ type: "candlestick" })).toBe("candlestick");
+    expect(withKind({ type: "line", areaStyle: { opacity: 0.3 }, name: "a" }, "area")).toEqual({ type: "line", areaStyle: { opacity: 0.3 }, name: "a" });
+    expect(withKind({ type: "line", areaStyle: {} }, "bar")).toEqual({ type: "bar" });
+  });
+
+  it("adds a series for the entity picked below the list, drawn like the others, and removes series", async () => {
+    const { el, events } = await editor({ type: "x", echarts: { series: [{ type: "bar", data: { ha_entity: "sensor.a" } }] } });
+    const picker = el.shadowRoot.querySelector("ha-entity-picker.add");
+    picker.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "" } }));
+    expect(events).toHaveLength(0);
+    picker.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.b" } }));
+    expect(events.at(-1).echarts.series).toEqual([{ type: "bar", data: { ha_entity: "sensor.a" } }, { type: "bar", data: { ha_entity: "sensor.b" } }]);
+    expect(picker.value).toBe("");
+    await el.updateComplete;
+    el.shadowRoot.querySelectorAll("ha-icon-button.remove")[0].click();
+    expect(events.at(-1).echarts.series).toEqual([{ type: "bar", data: { ha_entity: "sensor.b" } }]);
+    // A single series object (ECharts allows it) is a list of one.
+    const single = await editor({ type: "x", echarts: { series: { data: { ha_entity: "sensor.a" } } } });
+    expect(single.el.shadowRoot.querySelectorAll(".row")).toHaveLength(1);
+  });
+
+  it("edits pie slices as references in the pie's data, entity lists with a multi-picker", async () => {
+    const { el, events } = await editor({ type: "x", echarts: { series: [{ type: "pie", radius: ["40%", "65%"], data: [{ ha_entity: ["sensor.a", "sensor.b"], combine: "sum" }] }] } });
+    const form = el.shadowRoot.querySelector(".row ha-form");
+    expect(form.schema).toEqual([
+      { name: "entity", required: true, selector: { entity: { multiple: true } } },
+      { name: "color", selector: { color_rgb: {} } },
+    ]);
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: ["sensor.a", "sensor.c"] } } }));
+    expect(events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: ["sensor.a", "sensor.c"], combine: "sum" }]);
+    el.setConfig(events.at(-1));
+    el.addRow("sensor.d");
+    expect(events.at(-1).echarts.series[0]).toMatchObject({ radius: ["40%", "65%"], data: [{ ha_entity: ["sensor.a", "sensor.c"], combine: "sum" }, { ha_entity: "sensor.d" }] });
+    el.setConfig(events.at(-1));
+    el.removeRow(0);
+    expect(events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.d" }]);
+    el.setConfig({ type: "x", echarts: {} });
+    el.addRow("sensor.c");
+    expect(events.at(-1).echarts.series).toEqual([{ type: "line", data: { ha_entity: "sensor.c" } }]);
+  });
+
+  it("speaks the HA language: German texts, English for other languages", async () => {
+    const { el } = await editor({ type: "x", echarts: { series: [{ type: "bar", data: { ha_entity: "sensor.a" } }, { data: [1] }] } });
+    el.hass = { states: {}, locale: { language: "de" }, language: "de" };
+    await el.updateComplete;
+    const root = el.shadowRoot;
+    expect(root.querySelector(".series .label").textContent).toBe("Datenreihen");
+    expect(root.querySelector("ha-entity-picker.add").label).toBe("Datenreihe hinzufügen");
+    expect(root.querySelector("ha-icon-button.remove").label).toBe("Datenreihe entfernen");
+    expect(root.querySelectorAll(".row")[1].textContent).toContain("Datenreihe 2: kein ha_entity");
+    const form = root.querySelector(".row ha-form");
+    expect(form.computeLabel({ name: "type" })).toBe("Darstellen als");
+    expect(form.schema[1].schema[1].selector.select.options.map((o: any) => o.label)).toEqual(["Linie", "Fläche", "Balken", "Punkte"]);
+    const options = root.querySelector("ha-form");
+    expect(options.computeLabel({ name: "span" })).toBe("Zeitraum (z. B. 24h, 7d)");
+    expect(options.schema[2].selector.select.options[0].label).toBe("Wie in meinem Profil");
+    el.setConfig({ ...el._config, time_zone: "Europe/Berlin" });
+    await el.updateComplete;
+    expect(root.querySelector("ha-form").schema[2].selector.select.options.at(-1)).toEqual({ value: "Europe/Berlin", label: "Europe/Berlin" });
+    expect(localize({ locale: { language: "de-CH" } } as any, "series.type")).toBe("Darstellen als");
+    expect(localize({ locale: { language: "fr" } } as any, "series.type")).toBe("Draw as");
+    expect(localize(undefined, "series.no_ref", { n: 3 })).toBe("Series 3: no ha_entity – edit it in YAML below.");
+  });
+
+  it("switches every series between line, area, bars and points, or a pie between pie and donut", async () => {
+    const { el, events } = await editor({ type: "x", echarts: { series: [{ smooth: true, data: { ha_entity: "sensor.a" } }, { type: "bar", data: { ha_entity: "sensor.b" } }] } });
+    const form = el.shadowRoot.querySelector("ha-form.chart-type");
+    expect(form.data).toEqual({ chart_type: "mixed", title: "" });
+    expect(form.schema[1].selector.select.options.map((o: any) => o.value)).toEqual(["line", "area", "bar", "scatter", "mixed"]);
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { chart_type: "area" } } }));
+    expect(events.at(-1).echarts.series).toEqual([
+      { type: "line", areaStyle: {}, smooth: true, data: { ha_entity: "sensor.a" } },
+      { type: "line", areaStyle: {}, data: { ha_entity: "sensor.b" } },
+    ]);
+    el.setConfig(events.at(-1));
+    expect(el.chartType).toBe("area");
+    const n = events.length;
+    el.chartChanged(new CustomEvent("value-changed", { detail: { value: { chart_type: "mixed" } } }));
+    el.chartChanged(new CustomEvent("value-changed", { detail: { value: {} } }));
+    expect(events).toHaveLength(n);
+    const round = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [{ ha_entity: "sensor.a" }] }] } });
+    const roundForm = round.el.shadowRoot.querySelector("ha-form.chart-type");
+    expect(roundForm.schema[1].selector.select.options.map((o: any) => o.value)).toEqual(["pie", "donut"]);
+    round.el.chartChanged(new CustomEvent("value-changed", { detail: { value: { chart_type: "donut" } } }));
+    expect(round.events.at(-1).echarts.series[0].radius).toEqual(["40%", "65%"]);
+    round.el.setConfig(round.events.at(-1));
+    round.el.chartChanged(new CustomEvent("value-changed", { detail: { value: { chart_type: "pie" } } }));
+    expect(round.events.at(-1).echarts.series[0].radius).toBeUndefined();
+    const heat = await editor({ type: "x", echarts: { series: [{ type: "heatmap" }] } });
+    expect(heat.el.shadowRoot.querySelector("ha-form.chart-type").schema[1].selector.select.options.at(-1)).toEqual({ value: "heatmap", label: "Heatmap" });
+    const empty = await editor({ type: "x", echarts: {} });
+    expect(empty.el.chartType).toBe("line");
+  });
+
+  it("edits the title as plain text, leaves live titles to YAML", async () => {
+    const { el, events } = await editor({ type: "x", echarts: { title: { text: "Alt", left: "center" } } });
+    const form = el.shadowRoot.querySelector("ha-form.chart-type");
+    expect(form.data.title).toBe("Alt");
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { chart_type: "line", title: "Neu" } } }));
+    expect(events.at(-1).echarts.title).toEqual({ text: "Neu", left: "center" });
+    el.setConfig({ type: "x", echarts: { title: { text: "Alt" } } });
+    el.chartChanged(new CustomEvent("value-changed", { detail: { value: { chart_type: "line", title: "" } } }));
+    expect(events.at(-1).echarts.title).toBeUndefined();
+    const n = events.length;
+    el.chartChanged(new CustomEvent("value-changed", { detail: { value: { chart_type: "line", title: "" } } }));
+    expect(events).toHaveLength(n);
+    const live = await editor({ type: "x", echarts: { title: { text: { ha_entity: "sensor.a" } } } });
+    await live.el.updateComplete;
+    expect(live.el.shadowRoot.querySelector("ha-form.chart-type").schema.map((f: any) => f.name)).toEqual(["chart_type"]);
+  });
+
+  it("picks colors per series and per pie slice (itemStyle.color)", async () => {
+    const { el, events } = await editor({
+      type: "x",
+      echarts: { series: [{ itemStyle: { color: "#29b6f6" }, data: { ha_entity: "sensor.a" } }, { itemStyle: { color: "var(--primary-color)" }, data: { ha_entity: "sensor.b" } }] },
+    });
+    const forms = el.shadowRoot.querySelectorAll(".row ha-form");
+    expect(forms[0].data.color).toEqual([41, 182, 246]);
+    expect(forms[1].data.color).toBeUndefined();
+    expect(forms[0].computeHelper({ name: "color" })).toBeUndefined();
+    expect(forms[1].computeHelper({ name: "color" })).toBe("Other: var(--primary-color)");
+    expect(forms[1].computeHelper({ name: "name" })).toBeUndefined();
+    const long = await editor({ type: "x", echarts: { series: [{ itemStyle: { color: "EVAL:({ value }) => value > 3 ? '#43a047' : '#ef6c00'" }, data: { ha_entity: "sensor.a" } }] } });
+    expect(long.el.shadowRoot.querySelector(".row ha-form").computeHelper({ name: "color" })).toBe("Other: EVAL:({ value }) => value > 3 ? '#43a04…");
+    forms[1].dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.b", name: "", type: "line" } } }));
+    expect(events.at(-1).echarts.series[1].itemStyle.color).toBe("var(--primary-color)");
+    forms[0].dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.a", name: "", type: "line", color: [255, 0, 16] } } }));
+    expect(events.at(-1).echarts.series[0].itemStyle.color).toBe("#ff0010");
+    const pie = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [{ ha_entity: "sensor.a" }, { ha_entity: "sensor.b" }] }] } });
+    pie.el.shadowRoot.querySelectorAll(".row ha-form")[1].dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.b", color: [0, 0, 0] } } }));
+    expect(pie.events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a" }, { value: { ha_entity: "sensor.b" }, itemStyle: { color: "#000000" } }]);
+    // The slice with its own color stays editable, and keeps its other keys.
+    pie.el.setConfig(pie.events.at(-1));
+    await pie.el.updateComplete;
+    const second = pie.el.shadowRoot.querySelectorAll(".row ha-form")[1];
+    expect(second.data).toMatchObject({ entity: "sensor.b", color: [0, 0, 0] });
+    second.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.c", color: [0, 0, 0] } } }));
+    expect(pie.events.at(-1).echarts.series[0].data[1]).toEqual({ value: { ha_entity: "sensor.c" }, itemStyle: { color: "#000000" } });
+    expect(hexToRgb("#abc")).toEqual([170, 187, 204]);
+    expect(hexToRgb(5)).toBeUndefined();
+  });
+
+  it("feeds the YAML editor only once (no cursor reset while typing)", async () => {
+    const { el } = await editor({ type: "x", echarts: { a: 1 } });
+    el.setConfig({ type: "x", echarts: { a: 2 } });
+    await el.updateComplete;
+    expect(el.shadowRoot.querySelector("ha-yaml-editor").defaultValue).toEqual({ a: 1 });
+  });
+});

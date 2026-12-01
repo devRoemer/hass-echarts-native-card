@@ -1,0 +1,67 @@
+# Heat pump flow/return temperatures with the spread as 2-hour bars on a hidden second axis,
+# and the current values in the legend.
+type: custom:hass-echarts-native-card
+span: 24h
+height: 200
+echarts:
+  title:
+    text: Flow / return temperature
+  legend:
+    top: 32
+    formatter: >-
+      EVAL:(name) => {
+        const id = { Flow: "sensor.heat_pump_flow_temperature", Return: "sensor.heat_pump_return_temperature", Spread: "sensor.heat_pump_spread" }[name];
+        return name + ": " + hass.formatEntityState(hass.states[id]);
+      }
+  grid:
+    top: 64
+    left: 8
+    right: 8
+    bottom: 8
+    outerBoundsMode: same
+    outerBoundsContain: axisLabel
+  yAxis:
+    - min: 15
+      max: 55
+      splitLine:
+        show: false
+    - show: false
+      min: 0
+      max: 10
+  series:
+    - name: Flow
+      type: line
+      smooth: true
+      lineStyle:
+        width: 1
+      areaStyle:
+        opacity: 0.45
+      itemStyle:
+        color: red
+      data:
+        ha_entity: sensor.heat_pump_flow_temperature
+        fill: last
+    - name: Return
+      type: line
+      smooth: true
+      lineStyle:
+        width: 1
+      areaStyle:
+        opacity: 0.45
+      itemStyle:
+        color: orange
+      data:
+        ha_entity: sensor.heat_pump_return_temperature
+        fill: last
+    - name: Spread
+      type: bar
+      yAxisIndex: 1
+      barWidth: 20
+      itemStyle:
+        color: green
+      data:
+        ha_entity: sensor.heat_pump_spread
+        fill: last
+        group:
+          every: 2h
+          func: median

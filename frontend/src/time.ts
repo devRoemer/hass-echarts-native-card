@@ -1,0 +1,200 @@
+// Durations, spans and time-zone helpers.
+
+const UNIT_MS: Record<string, number> = {
+  ms: 1,
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
+};
+
+/** Parses "24h", "-1d", "1h30m", "500ms". Throws on invalid input. */
+export function parseDuration(input: string | number): number {
+  if (typeof input === "number") return input;
+  const text = input.trim();
+  const match = /^([+-])?((?:\d+(?:\.\d+)?(?:ms|s|m|h|d|w))+)$/.exec(text);
+  if (!match) {
+    if (/\d(mo|y)\b/.test(text)) throw new Error(`invalid duration "${input}": months (mo) and years (y) only work in span and group.every`);
+    throw new Error(`invalid duration "${input}" (use e.g. 30s, 10m, 24h, 7d, 1w)`);
+  }
+  let total = 0;
+  for (const part of match[2].matchAll(/(\d+(?:\.\d+)?)(ms|s|m|h|d|w)/g)) {
+    total += parseFloat(part[1]) * UNIT_MS[part[2]];
+  }
+  return match[1] === "-" ? -total : total;
+}
+
+/** A duration that may contain calendar months ("mo") and years ("y", = 12 months) besides fixed units. */
+export interface CalendarDuration {
+  months: number;
+  ms: number;
+}
+
+/** Parses "13mo", "-1y", "-10d", "1mo2d". Months and years must be whole numbers. Throws on invalid input. */
+export function parseCalendarDuration(input: string | number): CalendarDuration {
+  if (typeof input === "number") return { months: 0, ms: input };
+  const text = input.trim();
+  const match = /^([+-])?((?:\d+(?:\.\d+)?(?:ms|mo|s|m|h|d|w|y))+)$/.exec(text);
+  if (!match) throw new Error(`invalid duration "${input}" (use e.g. 24h, 7d, 1mo, 1y)`);
+  let months = 0;
+  let ms = 0;
+  for (const part of match[2].matchAll(/(\d+(?:\.\d+)?)(ms|mo|s|m|h|d|w|y)/g)) {
+    const n = parseFloat(part[1]);
+    if (part[2] === "mo" || part[2] === "y") {
+      if (!Number.isInteger(n)) throw new Error(`invalid duration "${input}": months and years must be whole numbers`);
+      months += part[2] === "y" ? n * 12 : n;
+    } else ms += n * UNIT_MS[part[2]];
+  }
+  const sign = match[1] === "-" ? -1 : 1;
+  return { months: sign * months || 0, ms: sign * ms || 0 };
+}
+
+/** Adds a calendar duration in the zone: months keep the wall-clock time and clamp the day (31 Jan + 1mo = 28/29 Feb). */
+export function addDuration(ts: number, d: CalendarDuration, timeZone: string): number {
+  let t = ts;
+  if (d.months) {
+    const p = zonedParts(ts, timeZone);
+    const target = p.year * 12 + (p.month - 1) + d.months;
+    const year = Math.floor(target / 12);
+    const month = (target % 12) + 1;
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    t = zonedToInstant(year, month, Math.min(p.day, lastDay), p.hour, p.minute, timeZone) + p.second * 1000 + (ts % 1000);
+  }
+  return t + d.ms;
+}
+
+export const negate = (d: CalendarDuration): CalendarDuration => ({ months: -d.months, ms: -d.ms });
+
+export type SpanUnit = "minute" | "hour" | "day" | "week" | "month" | "year";
+export const SPAN_UNITS: SpanUnit[] = ["minute", "hour", "day", "week", "month", "year"];
+
+export interface SpanObject {
+  start: SpanUnit;
+  offset?: string;
+  duration?: string;
+}
+export type SpanConfig = string | SpanObject;
+
+export interface Range {
+  start: number;
+  end: number;
+}
+
+interface ZonedParts {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  weekday: number; // 0 = Monday
+}
+
+const partsFormatters = new Map<string, Intl.DateTimeFormat>();
+function zonedParts(ts: number, timeZone: string): ZonedParts {
+  let fmt = partsFormatters.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+      weekday: "short",
+    });
+    partsFormatters.set(timeZone, fmt);
+  }
+  const p: Record<string, string> = {};
+  for (const part of fmt.formatToParts(new Date(ts))) p[part.type] = part.value;
+  return {
+    year: +p.year,
+    month: +p.month,
+    day: +p.day,
+    hour: +p.hour,
+    minute: +p.minute,
+    second: +p.second,
+    weekday: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(p.weekday),
+  };
+}
+
+/** Offset of the time zone from UTC at the given instant, in ms. */
+export function tzOffset(ts: number, timeZone: string): number {
+  const p = zonedParts(ts, timeZone);
+  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  return asUtc - Math.floor(ts / 1000) * 1000;
+}
+
+/** Converts a wall-clock time in the zone to an instant. */
+function zonedToInstant(y: number, mo: number, d: number, h: number, mi: number, timeZone: string): number {
+  const guess = Date.UTC(y, mo - 1, d, h, mi);
+  const first = guess - tzOffset(guess, timeZone);
+  // Second pass corrects for an offset change between guess and result (DST).
+  return guess - tzOffset(first, timeZone);
+}
+
+export function startOf(ts: number, unit: SpanUnit, timeZone: string): number {
+  const p = zonedParts(ts, timeZone);
+  switch (unit) {
+    case "minute":
+      return zonedToInstant(p.year, p.month, p.day, p.hour, p.minute, timeZone);
+    case "hour":
+      return zonedToInstant(p.year, p.month, p.day, p.hour, 0, timeZone);
+    case "day":
+      return zonedToInstant(p.year, p.month, p.day, 0, 0, timeZone);
+    case "week":
+      return zonedToInstant(p.year, p.month, p.day - p.weekday, 0, 0, timeZone);
+    case "month":
+      return zonedToInstant(p.year, p.month, 1, 0, 0, timeZone);
+    case "year":
+      return zonedToInstant(p.year, 1, 1, 0, 0, timeZone);
+  }
+}
+
+function addUnit(ts: number, unit: SpanUnit, timeZone: string): number {
+  const p = zonedParts(ts, timeZone);
+  switch (unit) {
+    case "minute":
+      return ts + UNIT_MS.m;
+    case "hour":
+      return ts + UNIT_MS.h;
+    case "day":
+      return zonedToInstant(p.year, p.month, p.day + 1, p.hour, p.minute, timeZone);
+    case "week":
+      return zonedToInstant(p.year, p.month, p.day + 7, p.hour, p.minute, timeZone);
+    case "month":
+      return zonedToInstant(p.year, p.month + 1, p.day, p.hour, p.minute, timeZone);
+    case "year":
+      return zonedToInstant(p.year + 1, p.month, p.day, p.hour, p.minute, timeZone);
+  }
+}
+
+/** Resolves a span config to an absolute range at `now`. */
+export function resolveSpan(span: SpanConfig, now: number, timeZone: string): Range {
+  if (typeof span === "string") return { start: addDuration(now, negate(parseCalendarDuration(span)), timeZone), end: now };
+  const anchor = startOf(now, span.start, timeZone);
+  const start = span.offset ? addDuration(anchor, parseCalendarDuration(span.offset), timeZone) : anchor;
+  const end = span.duration ? addDuration(start, parseCalendarDuration(span.duration), timeZone) : addUnit(start, span.start, timeZone);
+  return { start, end };
+}
+
+/** When an aligned span moves on (e.g. midnight for {start: day}), independent of offset and duration. */
+export function nextSpanChange(span: SpanObject, now: number, timeZone: string): number {
+  return addUnit(startOf(now, span.start, timeZone), span.start, timeZone);
+}
+
+/** The IANA zone to display times in, following the HA profile setting. */
+export function effectiveTimeZone(setting: string | undefined, hassLocaleTz: string | undefined, serverTz: string): string {
+  const browserTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const mode = !setting || setting === "auto" ? hassLocaleTz ?? "local" : setting;
+  if (mode === "local") return browserTz;
+  if (mode === "server") return serverTz;
+  return mode;
+}
+
+export function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}

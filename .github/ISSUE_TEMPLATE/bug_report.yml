@@ -1,0 +1,96 @@
+name: Bug report
+description: Something in the card or the integration does not work as described.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! The card passes everything under `echarts:` to ECharts as it is, so many chart
+        questions (how a series type looks, axes, legend, tooltip layout) are ECharts behavior. Those belong in the
+        [ECharts issues](https://github.com/apache/echarts/issues), where they can be fixed for everyone.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you report
+      options:
+        - label: >-
+            The problem is related to this card: it does not appear with plain ECharts and the same options
+            (for example in one of the [ECharts examples](https://echarts.apache.org/examples/en/index.html) with
+            your `echarts:` options and some sample data). If it does, please report it at
+            [ECharts](https://github.com/apache/echarts/issues) instead.
+          required: true
+        - label: I use the latest release of the card and reloaded the page without the browser cache.
+          required: true
+        - label: I searched the [existing issues](https://github.com/devRoemer/hass-echarts-native-card/issues?q=is%3Aissue) and found none for this.
+          required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What do you see, and what did you expect instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Card configuration
+      description: The card's YAML (in the card editor, "Show code editor"). Shorten it to the part that shows the problem if you can.
+      render: yaml
+    validations:
+      required: true
+
+  - type: textarea
+    id: data
+    attributes:
+      label: Entities involved
+      description: >-
+        For each entity: its state class and unit (Developer tools → States), and whether it has long-term
+        statistics. A screenshot of its history graph helps for data problems.
+
+  - type: input
+    id: card-version
+    attributes:
+      label: Card version
+      description: Settings → Marketplace → ECharts Native Card.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: echarts-version
+    attributes:
+      label: ECharts version
+      description: The installed version shown on the ECharts update entity (or your `echarts_url`).
+      placeholder: "6.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: ha-version
+    attributes:
+      label: Home Assistant version
+      placeholder: "2026.11.1"
+    validations:
+      required: true
+
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+      placeholder: "Firefox 153 on Windows, Companion app 2026.11 on Android, …"
+
+  - type: textarea
+    id: console
+    attributes:
+      label: Browser console messages
+      description: Errors or warnings in the browser console (F12) while the card loads or the problem happens.
+      render: text
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drag images in here.

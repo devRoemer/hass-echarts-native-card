@@ -1,0 +1,11 @@
+# Energy today from solar and grid as a donut, from the current state of each sensor.
+type: custom:hass-echarts-native-card
+echarts:
+  series:
+    - type: pie
+      radius:
+        - 40%
+        - 65%
+      data:
+        - ha_entity: sensor.pv_energy_today
+        - ha_entity: sensor.grid_energy_today

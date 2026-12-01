@@ -1,0 +1,25 @@
+# Outdoor temperature: the hourly minimum and maximum as a band, the hourly average as a line.
+# A custom series with group func range is drawn as a band by the card (unless it has its own renderItem).
+type: custom:hass-echarts-native-card
+span: 24h
+echarts:
+  series:
+    - name: Min / max
+      type: custom
+      itemStyle:
+        color: var(--primary-color)
+      data:
+        ha_entity: sensor.outdoor_temperature
+        group:
+          every: 1h
+          func: range
+    - name: Average
+      type: line
+      smooth: true
+      itemStyle:
+        color: var(--primary-color)
+      data:
+        ha_entity: sensor.outdoor_temperature
+        group:
+          every: 1h
+          func: avg

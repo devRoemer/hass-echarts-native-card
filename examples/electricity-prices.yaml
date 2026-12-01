@@ -1,0 +1,26 @@
+# Today's and tomorrow's hourly electricity prices from an attribute of the price sensor (source: state + map),
+# with the current price as a dashed line.
+# The attribute layout differs between integrations (Tibber, Nord Pool, …); adapt the map to yours.
+type: custom:hass-echarts-native-card
+span:
+  start: day
+  duration: 2d
+echarts:
+  series:
+    - name: Price
+      type: bar
+      barWidth: 80%
+      data:
+        ha_entity: sensor.electricity_price
+        source: state
+        map: "EVAL:(state) => state.attributes.prices.map((p) => [p.start, p.price])"
+      markLine:
+        symbol: none
+        lineStyle:
+          color: var(--warning-color)
+          type: dashed
+        label:
+          formatter: Now
+        data:
+          - yAxis:
+              ha_entity: sensor.electricity_price

@@ -1,0 +1,19 @@
+# Household power per hour as a heatmap: a row per day, newest on top.
+type: custom:hass-echarts-native-card
+span:
+  start: day
+  offset: -6d
+  duration: 7d
+height: 300
+echarts:
+  series:
+    - name: Power
+      type: heatmap
+      itemStyle:
+        color: "#ef6c00"
+      data:
+        ha_entity: sensor.house_power
+        group:
+          every: 1h
+          func: avg
+        pivot: day

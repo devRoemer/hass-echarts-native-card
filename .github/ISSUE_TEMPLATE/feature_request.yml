@@ -1,0 +1,45 @@
+name: Feature request
+description: Something the card or the integration should do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The card keeps its own options small and passes everything under `echarts:` to ECharts. Chart features
+        (new chart types, axis or legend options, …) are requested at
+        [ECharts](https://github.com/apache/echarts/issues); once ECharts has them, the card can use them.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you ask
+      options:
+        - label: >-
+            This is about the card or the integration (data from Home Assistant, spans, grouping, the editor, the
+            ECharts download, …), not a chart feature that ECharts itself would need to provide.
+          required: true
+        - label: I searched the [existing issues](https://github.com/devRoemer/hass-echarts-native-card/issues?q=is%3Aissue) and found none for this.
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The chart you want to build, and what is missing or hard today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why should we do that?
+      description: Who else would use it, and why the card is the right place for it (rather than ECharts options, a template or another card).
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it look?
+      description: An idea for the configuration, if you have one.
+      render: yaml

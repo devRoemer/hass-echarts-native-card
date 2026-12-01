@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: ECharts problem or chart feature
+    url: https://github.com/apache/echarts/issues
+    about: The problem also appears with plain ECharts and the same options, or you need a new chart feature.
+  - name: ECharts options documentation
+    url: https://echarts.apache.org/en/option.html
+    about: "Everything under echarts: is an ECharts option, documented there."

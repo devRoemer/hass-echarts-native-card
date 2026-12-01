@@ -1,0 +1,15 @@
+# How the outdoor temperature spread over each of the last 7 days: minimum, quartiles, median and maximum.
+type: custom:hass-echarts-native-card
+span:
+  start: day
+  offset: -6d
+  duration: 7d
+echarts:
+  series:
+    - name: Outdoor
+      type: boxplot
+      data:
+        ha_entity: sensor.outdoor_temperature
+        group:
+          every: 1d
+          func: box

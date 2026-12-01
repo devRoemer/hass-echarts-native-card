@@ -1,0 +1,481 @@
+// Builds the final ECharts option: references resolved, then "we only fill what is empty".
+
+import { formatAxisTime, formatNumber, formatState, formatTooltipTime, formatValue, precisionOf, unitOf } from "./format";
+import { fillPath } from "./merge";
+import { combineValues } from "./pipeline/combine";
+import { pivotRows } from "./pipeline/pivot";
+import { parseState, toNumber } from "./pipeline/process";
+import { replaceRefs, seriesType, ITEM_TYPES, type FoundRef } from "./refs";
+import { makeBucketer, maxOf, minOf } from "./pipeline/group";
+import { parseCalendarDuration } from "./time";
+import { resolveCssVars } from "./theme";
+import { uses12Hour } from "./format";
+import type { HomeAssistant, SeriesPoint } from "./types";
+
+export interface BuildContext {
+  echarts: Record<string, any>;
+  refs: FoundRef[];
+  hass: HomeAssistant;
+  el: Element;
+  timeZone: string;
+  /** Time series and values reduced from the span, per reference. */
+  seriesData: Map<FoundRef, SeriesPoint[]>;
+  /** The displayed window: the span, or the zoomed window. */
+  range?: { start: number; end: number };
+  /**
+   * The x-axis extent when it reaches past the window (charts with dataZoom: ECharts zooms and pans only within the
+   * axis extent, so it reaches half a window past both edges, but not past the end of the span).
+   */
+  extent?: { start: number; end: number };
+  /** The chart has a dataZoom over time: the card keeps its window (startValue/endValue) at `range`. */
+  zoom?: boolean;
+  transforms: Map<FoundRef, (x: unknown, t: number, hass: unknown) => unknown>;
+}
+
+/** Series types drawn on x/y axes. */
+const CARTESIAN = ["line", "bar", "scatter", "effectScatter", "candlestick", "boxplot", "heatmap", "custom", "pictorialBar"];
+
+const isObject = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
+const asArray = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Array.isArray(v) ? v : [v]);
+
+/** Current numeric value of a live reference (number or scalar position); several entities are combined. */
+export function liveNumber(ctx: Pick<BuildContext, "hass" | "transforms">, r: FoundRef): number | null {
+  const current = (e: string) => {
+    const stateObj = ctx.hass.states[e];
+    return stateObj ? parseState(r.ref.attribute !== undefined ? stateObj.attributes[r.ref.attribute] : stateObj.state) : undefined;
+  };
+  let raw: number | string | null | undefined;
+  if (r.ref.entities.length > 1) {
+    const values = r.ref.entities.map(current);
+    if (values.some((v) => v === undefined)) return null;
+    raw = combineValues(values.map((v) => toNumber(v)), r.ref.combine);
+  } else {
+    raw = current(r.ref.ha_entity);
+    if (raw === undefined) return null;
+  }
+  const transform = ctx.transforms.get(r);
+  let value = toNumber(transform ? transform(raw, Date.now(), ctx.hass) : raw);
+  if (value === null && r.ref.fill === "zero") return 0;
+  return value;
+}
+
+export function liveText(ctx: Pick<BuildContext, "hass" | "transforms">, r: FoundRef): string {
+  const transform = ctx.transforms.get(r);
+  if (transform) {
+    const out = transform(liveNumber({ ...ctx, transforms: new Map() }, r), Date.now(), ctx.hass);
+    return out === undefined || out === null ? "–" : String(out);
+  }
+  if (r.ref.entities.length > 1) return formatValue(ctx.hass, liveNumber(ctx, r), r.ref.ha_entity, r.ref.attribute);
+  return formatState(ctx.hass, r.ref.ha_entity, r.ref.attribute);
+}
+
+/**
+ * The entity's name as HA's own cards show it (device and entity name, from the registry); before HA 2026.5 the
+ * friendly_name attribute.
+ */
+export function entityName(hass: HomeAssistant, entityId: string): string {
+  const stateObj = hass.states[entityId];
+  let name: string | undefined;
+  try {
+    name = stateObj && hass.formatEntityName?.(stateObj);
+  } catch {
+    name = undefined;
+  }
+  return name || stateObj?.attributes?.friendly_name || entityId;
+}
+
+export function friendlyName(hass: HomeAssistant, r: FoundRef): string {
+  const names = r.ref.entities.map((e) => entityName(hass, e));
+  const name =
+    names.length === 1 ? names[0] : r.ref.combine === "sum" ? names.join(" + ") : r.ref.combine === "diff" ? names.join(" − ") : `${r.ref.combine}(${names.join(", ")})`;
+  return r.ref.attribute !== undefined ? `${name} ${r.ref.attribute}` : name;
+}
+
+/** The name HA shows with area and device in front, e.g. "Küche Thermometer Temperatur". */
+function contextName(hass: HomeAssistant, r: FoundRef): string {
+  const stateObj = hass.states[r.ref.ha_entity];
+  let name: string | undefined;
+  try {
+    name = stateObj && hass.formatEntityName?.(stateObj, [{ type: "area" }, { type: "device" }, { type: "entity" }]);
+  } catch {
+    name = undefined;
+  }
+  name ||= r.ref.ha_entity;
+  return r.ref.attribute !== undefined ? `${name} ${r.ref.attribute}` : name;
+}
+
+/**
+ * A pie slice (or gauge value) from the data of the span: `reduce` sum/avg/min/max over the points (avg weighted
+ * by time), `last` the latest value (for state/service sources, whose current state is not the value).
+ */
+export function reducePoints(points: SeriesPoint[], reduce: string, end: number): number | null {
+  const p = points.filter((x): x is [number, number] => Array.isArray(x) && x[1] !== null);
+  if (!p.length) return null;
+  const values = p.map((x) => x[1]);
+  switch (reduce) {
+    case "sum":
+      return values.reduce((a, b) => a + b, 0);
+    case "min":
+      return minOf(values);
+    case "max":
+      return maxOf(values);
+    case "avg": {
+      let total = 0;
+      let weight = 0;
+      p.forEach(([t, v], i) => {
+        const w = (i + 1 < p.length ? p[i + 1][0] : Math.max(end, t + 1)) - t;
+        total += v * w;
+        weight += w;
+      });
+      return weight ? total / weight : values[values.length - 1];
+    }
+    default:
+      return values[values.length - 1];
+  }
+}
+
+/**
+ * The bucket (ms, months as 30.44 days) when every time series is grouped into the same bucket of a day or more,
+ * else 0: then each point stands for a day, week or month, and its label belongs under it, without a time.
+ */
+export function dayBucket(refs: FoundRef[]): number {
+  const series = refs.filter((r) => r.kind === "series" && !r.ref.pivot);
+  const every = series[0]?.ref.group?.every;
+  if (!every || series.some((r) => r.ref.group?.every !== every || r.ref.group?.func === "raw")) return 0;
+  const d = parseCalendarDuration(every);
+  const bucket = d.months * 30.44 * 86_400_000 + d.ms;
+  return bucket >= 86_400_000 ? bucket : 0;
+}
+
+/** The time series reference of each echarts.series index. */
+export function seriesRefs(refs: FoundRef[]): Map<number, FoundRef> {
+  const map = new Map<number, FoundRef>();
+  for (const r of refs) if (r.kind === "series") map.set(r.seriesIndex!, r);
+  return map;
+}
+
+/** The reference behind a clicked or hovered point: the item (pie slice) or the series, else the first one. */
+export function refAt(refs: FoundRef[], seriesIndex: number, dataIndex?: number): FoundRef | undefined {
+  return (
+    refs.find((r) => r.kind === "scalar" && r.seriesIndex === seriesIndex && r.itemIndex === dataIndex) ??
+    refs.find((r) => r.kind === "series" && r.seriesIndex === seriesIndex) ??
+    refs.find((r) => r.kind === "series" || r.kind === "scalar") ??
+    refs[0]
+  );
+}
+
+/** The value a reference stands for right now. */
+export function resolveRef(ctx: BuildContext, r: FoundRef): unknown {
+  if (r.kind === "series") return ctx.seriesData.get(r) ?? [];
+  if (r.kind === "text") return liveText(ctx, r);
+  const data = r.kind === "scalar" ? ctx.seriesData.get(r) : undefined;
+  if (data) return reducePoints(data, r.ref.reduce, Math.min(ctx.range?.end ?? Date.now(), Date.now()));
+  return liveNumber(ctx, r);
+}
+
+/** Heatmap axes from a pivot: columns (x) and rows (y, oldest first, so the newest row is on top). */
+export interface PivotAxes {
+  columns: string[];
+  rows: string[];
+  min: number;
+  max: number;
+}
+
+/**
+ * The data of a shaped series as ECharts wants it: candlestick [t, open, close, low, high], boxplot
+ * [t, min, q1, median, q3, max], a range band (custom) [t, low, high]. Points without a value are left out.
+ */
+function shapeData(type: string, data: unknown): unknown {
+  if (!Array.isArray(data) || !["candlestick", "boxplot", "custom"].includes(type)) return data;
+  const out: unknown[] = [];
+  for (const p of data) {
+    if (!isObject(p) || !Array.isArray(p.y)) continue;
+    const y = p.y as number[];
+    out.push(type === "candlestick" ? [p.x, y[0], y[3], y[2], y[1]] : [p.x, ...y]);
+  }
+  return out;
+}
+
+/**
+ * A range band for `type: custom` with `group.func: range`: one quad from each [t, low, high] to the next, so the
+ * band has gaps where values are missing. Reads the points through the API, so data-only updates keep working.
+ */
+export function bandRenderItem(params: { dataIndexInside: number; dataInsideLength: number }, api: any): unknown {
+  const i = params.dataIndexInside;
+  if (i + 1 >= params.dataInsideLength) return null;
+  const p = [0, 1, 2].map((d) => api.value(d, i) as number);
+  const q = [0, 1, 2].map((d) => api.value(d, i + 1) as number);
+  if (![...p, ...q].every(Number.isFinite)) return null;
+  const points = [api.coord([p[0], p[1]]), api.coord([q[0], q[1]]), api.coord([q[0], q[2]]), api.coord([p[0], p[2]])];
+  return { type: "polygon", shape: { points }, style: { fill: api.visual("color"), opacity: 0.35 } };
+}
+
+export function resolveSeries(ctx: BuildContext): { series: unknown[]; pivot?: PivotAxes } {
+  // All references below echarts.series: time series, values of items (pie slices) and values inside data.
+  const resolved = replaceRefs(
+    { series: asArray(ctx.echarts.series) },
+    ctx.refs.filter((r) => r.path[0] === "series"),
+    (r) => resolveRef(ctx, r),
+  );
+  const names = seriesNames(ctx.hass, ctx.refs);
+  const bySeries = seriesRefs(ctx.refs);
+  const locale = ctx.hass.locale?.language ?? ctx.hass.language ?? "en";
+  let pivot: PivotAxes | undefined;
+  const series = (resolved.series as unknown[]).map((s, i) => {
+    if (!isObject(s)) return s;
+    const out: Record<string, any> = { ...s };
+    out.type ??= "line";
+    const r = bySeries.get(i);
+    if (r) {
+      if (out.name === undefined) out.name = names.get(r);
+      if (r.ref.pivot) {
+        // Heatmap: [column, row, value]; the columns and rows become the category axes.
+        const rows = pivotRows(out.data as [number, number | null][], r.ref.pivot, r.ref.group!.every!, ctx.timeZone, locale, uses12Hour(ctx.hass));
+        const columns = rows.reduce<string[]>((a, row) => (row.data.length > a.length ? row.data.map((d) => d.x) : a), []);
+        const data: [number, number, number][] = [];
+        rows.forEach((row, y) => row.data.forEach((d, x) => d.y !== null && data.push([x, y, d.y])));
+        const values = data.map((d) => d[2]);
+        pivot = { columns, rows: rows.map((row) => row.name), min: values.length ? minOf(values) : 0, max: values.length ? maxOf(values) : 1 };
+        out.data = data;
+      } else {
+        out.data = shapeData(out.type, out.data);
+        // Like HA's own charts: lines without a marker on every point.
+        if (out.type === "line") fillPath(out, "showSymbol", false);
+        if (out.type === "custom" && out.renderItem === undefined) {
+          out.renderItem = bandRenderItem;
+          fillPath(out, "encode", { x: 0, y: [1, 2] });
+        }
+      }
+    }
+    // Item values (pie slices, gauges): {name, value}, named after the entity.
+    if (Array.isArray(out.data)) {
+      const items = ctx.refs.filter((x) => x.kind === "scalar" && x.seriesIndex === i);
+      if (items.length) {
+        out.data = out.data.map((d: unknown, j: number) => {
+          const ref = items.find((x) => x.itemIndex === j);
+          if (!ref) return d;
+          return isObject(d) ? { ...d, name: d.name ?? names.get(ref) } : { name: names.get(ref), value: d };
+        });
+      }
+    }
+    return out;
+  });
+  return { series, pivot };
+}
+
+/** Default names per reference (series and items): the entity name, with area and device where two would be the same. */
+export function seriesNames(hass: HomeAssistant, refs: FoundRef[]): Map<FoundRef, string> {
+  const named = refs.filter((r) => r.kind === "series" || r.kind === "scalar");
+  const names = new Map<FoundRef, string>();
+  for (const r of named) names.set(r, friendlyName(hass, r));
+  const counts = new Map<string, number>();
+  for (const n of names.values()) counts.set(n, (counts.get(n) ?? 0) + 1);
+  for (const r of named) if ((counts.get(names.get(r)!) ?? 0) > 1) names.set(r, contextName(hass, r));
+  return names;
+}
+
+/**
+ * Labels for series grouped into days, weeks or months: one under the middle of each bucket (where its column
+ * stands), with the date; the ticks mark the bucket borders. ECharts' own time ticks would sit on the borders, so
+ * each label would stand between two columns. Only when the span consists of whole buckets.
+ */
+export function bucketLabels(ctx: Pick<BuildContext, "refs" | "range" | "timeZone">): { starts: number[]; middles: number[]; bucket: number } | undefined {
+  const bucket = dayBucket(ctx.refs);
+  const every = ctx.refs.find((r) => r.kind === "series" && !r.ref.pivot)?.ref.group?.every;
+  if (!bucket || !every || !ctx.range) return undefined;
+  const buckets = makeBucketer(every, ctx.timeZone);
+  if (buckets.start(ctx.range.start) !== ctx.range.start) return undefined;
+  const starts = [ctx.range.start];
+  while (starts[starts.length - 1] < ctx.range.end && starts.length <= 400) starts.push(buckets.next(starts[starts.length - 1]));
+  if (starts[starts.length - 1] !== ctx.range.end) return undefined;
+  const middles = starts.slice(0, -1).map((t, i) => (t + starts[i + 1]) / 2);
+  return { starts, middles, bucket };
+}
+
+/** "21.5 °C" for a reference, the number alone without one; arrays (ranges, candles) value by value. */
+function valueText(hass: HomeAssistant, r: FoundRef | undefined, value: unknown): string {
+  if (Array.isArray(value)) return value.map((v) => valueText(hass, r, v)).join(" – ");
+  if (typeof value !== "number") return value === null || value === undefined || value === "-" ? "–" : String(value);
+  return r ? formatValue(hass, value, r.ref.ha_entity, r.ref.attribute) : formatNumber(hass, value);
+}
+
+export function buildOptions(ctx: BuildContext): Record<string, any> {
+  const { hass } = ctx;
+  const user = replaceRefs(ctx.echarts, ctx.refs, (r) => resolveRef(ctx, r));
+  const { series, pivot } = resolveSeries(ctx);
+  user.series = series;
+  const list = series.filter(isObject);
+  const bySeries = seriesRefs(ctx.refs);
+  const hasTimeSeries = ctx.refs.some((r) => r.kind === "series" && !r.ref.pivot);
+  const cartesian = list.some((s) => CARTESIAN.includes(seriesType(s)) && (s.coordinateSystem ?? "cartesian2d") === "cartesian2d");
+  const items = list.some((s) => ITEM_TYPES.includes(seriesType(s)));
+  const locale = hass.locale?.language ?? hass.language ?? "en";
+
+  // Like HA's own charts: values appear directly, no draw-in animation.
+  fillPath(user, "animation", false);
+  fillPath(user, "tooltip.trigger", hasTimeSeries ? "axis" : "item");
+
+  // Values in tooltips: number format, precision and unit of the series' entity (of the item's for pie slices).
+  series.forEach((s, i) => {
+    if (!isObject(s)) return;
+    const r = bySeries.get(i);
+    const itemRefs = ctx.refs.filter((x) => x.kind === "scalar" && x.seriesIndex === i);
+    // Heatmap cells get their own (below): their value is [column, row, value].
+    if ((!r && !itemRefs.length) || r?.ref.pivot) return;
+    fillPath(s, "tooltip.valueFormatter", (value: unknown, dataIndex?: number) =>
+      valueText(hass, r ?? itemRefs.find((x) => x.itemIndex === dataIndex) ?? itemRefs[0], value),
+    );
+  });
+
+  if (cartesian) {
+    if (user.xAxis === undefined) user.xAxis = {};
+    if (user.yAxis === undefined) user.yAxis = {};
+    const x = asArray(user.xAxis).filter(isObject)[0];
+    const y = asArray(user.yAxis).filter(isObject)[0];
+    if (pivot && x && y) {
+      fillPath(x, "type", "category");
+      fillPath(x, "data", pivot.columns);
+      fillPath(y, "type", "category");
+      fillPath(y, "data", pivot.rows);
+      // Cells, not lines: no split lines (they would show through where the running row has no cells yet).
+      fillPath(x, "splitLine.show", false);
+      fillPath(y, "splitLine.show", false);
+    } else if (hasTimeSeries && x) {
+      fillPath(x, "type", "time");
+    }
+    if (x?.type === "time" && hasTimeSeries) fillTimeAxis(ctx, x, locale);
+    fillValueAxes(user, bySeries, hass);
+  }
+
+  // A legend once there is more than one thing to tell apart.
+  const named = items ? list.reduce((n, s) => n + (Array.isArray(s.data) ? s.data.length : 0), 0) : list.filter((s) => s.name !== undefined).length;
+  const legend = user.legend === undefined && (items || named > 1) && !pivot;
+  if (legend) user.legend = { type: "scroll", bottom: 0 };
+  const toolbox = !!(ctx.zoom && hasTimeSeries);
+  if (cartesian && user.grid === undefined) {
+    const title = asArray(user.title).some((t: any) => t?.text);
+    user.grid = {
+      left: 8,
+      right: 16,
+      top: title ? 40 : toolbox ? 36 : 16,
+      bottom: user.legend !== undefined && user.legend?.show !== false ? 36 : 8,
+      outerBoundsMode: "same",
+      outerBoundsContain: "axisLabel",
+    };
+  }
+  if (legend && items) {
+    // Room for the legend below the pie.
+    for (const s of list) if (seriesType(s) === "pie") fillPath(s, "center", ["50%", "45%"]), fillPath(s, "radius", "65%");
+  }
+
+  if (pivot) {
+    const s = list.find((x) => seriesType(x) === "heatmap");
+    const r = s && bySeries.get(series.indexOf(s));
+    // One color for all cells, shaded by value from the card background (low) to the series color (high).
+    fillPath(user, "visualMap", {
+      show: false,
+      min: pivot.min,
+      max: pivot.max === pivot.min ? pivot.min + 1 : pivot.max,
+      inRange: { color: ["var(--card-background-color)", s?.itemStyle?.color ?? s?.color ?? "var(--primary-color)"] },
+    });
+    if (s) {
+      // Numbers in the cells only while they fit (a day of hours has 24 columns), without the unit (the tooltip has it).
+      fillPath(s, "label.show", pivot.columns.length <= 12);
+      fillPath(s, "label.formatter", (p: { value?: unknown[] }) => {
+        const v = p?.value?.[2];
+        return typeof v === "number" ? formatNumber(hass, v, r ? precisionOf(hass, r.ref.ha_entity) : undefined) : "";
+      });
+      // Gaps between the cells in the card color.
+      fillPath(s, "itemStyle.borderColor", "var(--card-background-color)");
+      fillPath(s, "itemStyle.borderWidth", 2);
+      // The heatmap's tooltip value is [column, row, value]: the value alone.
+      fillPath(s, "tooltip.valueFormatter", (value: unknown) => valueText(hass, r, Array.isArray(value) ? value[2] : value));
+    }
+  }
+
+  if (toolbox) {
+    // The window is the card's: it moves with rolling spans and loads data while zooming (see BuildContext.extent).
+    for (const z of asArray(user.dataZoom).filter(isObject)) {
+      if (z.yAxisIndex !== undefined || (z.xAxisIndex ?? 0) !== 0 || !ctx.range) continue;
+      delete z.start;
+      delete z.end;
+      z.startValue = ctx.range.start;
+      z.endValue = ctx.range.end;
+    }
+    fillPath(user, "toolbox", { right: 8, top: 0, feature: { dataZoom: { yAxisIndex: "none" }, restore: {}, saveAsImage: {} } });
+  }
+
+  return resolveCssVars(user, ctx.el) as Record<string, any>;
+}
+
+/** The time axis: the span (or the zoom extent), labels and the tooltip's time in the HA language and time zone. */
+function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string): void {
+  const range = ctx.extent ?? ctx.range;
+  if (range && x.min === undefined && x.max === undefined) {
+    // The axis shows the span, not whatever the data happens to cover (gaps at the start stay visible).
+    x.min = range.start;
+    x.max = range.end;
+  }
+  const tz = ctx.timeZone;
+  const labels = ctx.range && !x.axisLabel?.formatter && !x.axisLabel?.customValues ? bucketLabels(ctx) : undefined;
+  if (labels) {
+    const months = labels.bucket >= 28 * 86_400_000;
+    const fmt = new Intl.DateTimeFormat(locale, months ? { month: "short", year: "numeric", timeZone: tz } : { day: "numeric", month: "short", timeZone: tz });
+    const tip = new Intl.DateTimeFormat(locale, months ? { month: "long", year: "numeric", timeZone: tz } : { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: tz });
+    fillPath(x, "axisLabel.customValues", labels.middles);
+    fillPath(x, "axisTick.customValues", labels.starts);
+    fillPath(x, "axisLabel.formatter", (v: number) => fmt.format(v));
+    // Labels that would touch are left out.
+    fillPath(x, "axisLabel.hideOverlap", true);
+    fillPath(x, "splitLine.show", false);
+    fillPath(x, "axisPointer.label.formatter", (p: { value: number }) => tip.format(p.value - labels.bucket / 2));
+    return;
+  }
+  // Like HA: times on short spans, dates at midnight and on long spans; in the HA time zone and 12/24 h setting.
+  const length = ctx.range ? ctx.range.end - ctx.range.start : 86_400_000;
+  const hour12 = uses12Hour(ctx.hass);
+  fillPath(x, "axisLabel.formatter", (v: number) => formatAxisTime(locale, tz, v, length, hour12));
+  fillPath(x, "axisLabel.hideOverlap", true);
+  fillPath(x, "axisPointer.label.formatter", (p: { value: number }) => formatTooltipTime(locale, tz, p.value, hour12));
+}
+
+/**
+ * Value axes: HA number format with unit, from the series on the axis (yAxisIndex); several units on one axis give
+ * the plain number. The axis fits the data (scale), except under bars, which start at zero.
+ */
+function fillValueAxes(user: Record<string, any>, bySeries: Map<number, FoundRef>, hass: HomeAssistant): void {
+  const axes = asArray(user.yAxis);
+  const series = asArray(user.series);
+  axes.forEach((axis, a) => {
+    if (!isObject(axis) || (axis.type ?? "value") !== "value") return;
+    const onAxis = series.map((s, i) => [s, i] as const).filter(([s]) => isObject(s) && ((s as any).yAxisIndex ?? 0) === a);
+    const refs = onAxis.map(([, i]) => bySeries.get(i)).filter((r): r is FoundRef => !!r);
+    const units = new Set(refs.map((r) => unitOf(hass.states[r.ref.ha_entity], r.ref.attribute) ?? ""));
+    const shared = units.size === 1 ? refs[0] : undefined;
+    fillPath(axis, "axisLabel.formatter", (v: number) => valueText(hass, shared, v));
+    if (!onAxis.some(([s]) => seriesType(s) === "bar")) fillPath(axis, "scale", true);
+  });
+}
+
+/**
+ * The part of the options a data update sends (merged into the chart): the series data, the x range (rolling spans
+ * move, labels of grouped days with them) and the zoom window.
+ */
+export function dataUpdate(options: Record<string, any>): Record<string, any> {
+  const series = (Array.isArray(options.series) ? options.series : [options.series]).map((s: any) => (s && typeof s === "object" ? { data: s.data } : {}));
+  const update: Record<string, any> = { series };
+  const x = Array.isArray(options.xAxis) ? options.xAxis[0] : options.xAxis;
+  if (x && typeof x === "object") {
+    const patch: Record<string, unknown> = { min: x.min, max: x.max };
+    if (x.axisLabel?.customValues) patch.axisLabel = { customValues: x.axisLabel.customValues };
+    if (x.axisTick?.customValues) patch.axisTick = { customValues: x.axisTick.customValues };
+    update.xAxis = [patch];
+  }
+  if (options.dataZoom !== undefined) {
+    // Only the windows the card keeps (see buildOptions); a zoom of the user's own stays where it is.
+    update.dataZoom = (Array.isArray(options.dataZoom) ? options.dataZoom : [options.dataZoom]).map((z: any) =>
+      z?.startValue !== undefined && z?.endValue !== undefined ? { startValue: z.startValue, endValue: z.endValue } : {},
+    );
+  }
+  return update;
+}

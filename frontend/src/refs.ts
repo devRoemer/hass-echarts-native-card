@@ -1,0 +1,129 @@
+// Finds data references ({ha_entity: …}) inside the echarts block and classifies them by position.
+
+import { completeRef, ConfigError, REF_KEY, validateRefFields, type DataRef } from "./config";
+
+export type RefKind = "series" | "scalar" | "number" | "text";
+
+export interface FoundRef {
+  /** Path inside `echarts`, e.g. ["series", 0, "data"]. */
+  path: (string | number)[];
+  kind: RefKind;
+  ref: DataRef;
+  /** Index in echarts.series for kind series/scalar. */
+  seriesIndex?: number;
+  /** Index in series[].data for kind scalar (a pie slice, a gauge needle, a bar of a category axis). */
+  itemIndex?: number;
+}
+
+export const isRef = (v: unknown): v is Record<string, any> =>
+  typeof v === "object" && v !== null && !Array.isArray(v) && REF_KEY in v;
+
+export const formatPath = (path: (string | number)[]): string =>
+  "echarts" + path.map((p) => (typeof p === "number" ? `[${p}]` : `.${p}`)).join("");
+
+/** Keys from `defaults` that make sense for live values (no history processing). */
+const LIVE_DEFAULT_KEYS: (keyof DataRef)[] = ["attribute", "transform", "fill"];
+
+function refFor(path: (string | number)[], raw: Record<string, any>, kind: RefKind, defaults: Partial<DataRef>): DataRef {
+  const fields = validateRefFields(formatPath(path), raw, false);
+  let applicable = defaults;
+  if (kind === "number" || kind === "text") {
+    applicable = {};
+    for (const key of LIVE_DEFAULT_KEYS) if (defaults[key] !== undefined) (applicable as any)[key] = defaults[key];
+  }
+  return completeRef(fields, applicable);
+}
+
+/** Keys whose value is text (titles, names); a reference there is the formatted state. */
+const TEXT_KEYS = ["text", "subtext"];
+
+export function findRefs(echarts: Record<string, any>, defaults: Partial<DataRef>): FoundRef[] {
+  const found: FoundRef[] = [];
+
+  const walk = (value: unknown, path: (string | number)[]) => {
+    if (Array.isArray(value)) {
+      value.forEach((item, i) => walk(item, [...path, i]));
+      return;
+    }
+    if (typeof value !== "object" || value === null) return;
+    if (isRef(value)) {
+      const last = path[path.length - 1];
+      let kind: RefKind;
+      let seriesIndex: number | undefined;
+      let itemIndex: number | undefined;
+      // An item of series[].data: the reference itself, or the value of an item with its own keys (name, itemStyle).
+      const item = path[0] === "series" && path[2] === "data" && typeof path[3] === "number" && (path.length === 4 || (path.length === 5 && last === "value"));
+      if (item) {
+        kind = "scalar";
+        seriesIndex = path[1] as number;
+        itemIndex = path[3] as number;
+      } else if (path.length === 3 && path[0] === "series" && last === "data") {
+        kind = "series";
+        seriesIndex = path[1] as number;
+      } else if (last === "data") {
+        throw new ConfigError(formatPath(path), "time series references are only allowed in echarts.series[].data");
+      } else {
+        kind = TEXT_KEYS.includes(String(last)) ? "text" : "number";
+      }
+      found.push({ path, kind, ref: refFor(path, value, kind, defaults), seriesIndex, itemIndex });
+      return;
+    }
+    for (const [key, child] of Object.entries(value)) walk(child, [...path, key]);
+  };
+
+  walk(echarts, []);
+  return found;
+}
+
+/** Series types whose data points are not [t, y], and the group func that produces their shape. */
+const SHAPE_FOR_TYPE: Record<string, string> = { custom: "range", candlestick: "ohlc", boxplot: "box" };
+const TYPES_FOR_SHAPE: Record<string, string> = { range: "custom", ohlc: "candlestick", box: "boxplot" };
+/** Series types that show values, not a time series: their references go into the data items. */
+export const ITEM_TYPES = ["pie", "gauge", "funnel"];
+
+/** The series type, line when not set (the card fills it). */
+export const seriesType = (s: unknown): string => (s && typeof s === "object" && typeof (s as any).type === "string" ? (s as any).type : "line");
+
+/** Checks that each time series has the data shape its series type needs (range/ohlc/box groups, heatmap pivot). */
+export function checkShapes(echarts: Record<string, any>, refs: FoundRef[]): void {
+  for (const r of refs) {
+    if (r.kind !== "series") continue;
+    const type = seriesType(echarts.series?.[r.seriesIndex!]);
+    const func = r.ref.group?.func;
+    const shape = SHAPE_FOR_TYPE[type];
+    const path = formatPath(r.path);
+    if (type === "heatmap") {
+      if (!r.ref.pivot) throw new ConfigError(path, "heatmaps need pivot: day or week (one row per day or week)");
+    } else if (r.ref.pivot) {
+      throw new ConfigError(`${path}.pivot`, "needs series type heatmap");
+    } else if (ITEM_TYPES.includes(type)) {
+      throw new ConfigError(path, `type ${type} shows values: put a reference per item, e.g. data: [{ha_entity: sensor.x}]`);
+    } else if (shape && func !== shape) {
+      throw new ConfigError(`${path}.group.func`, `series type ${type} needs group: {every: …, func: ${shape}}`);
+    } else if (!shape && func && TYPES_FOR_SHAPE[func]) {
+      throw new ConfigError(`${path}.group.func`, `${func} needs series type ${TYPES_FOR_SHAPE[func]}`);
+    }
+  }
+}
+
+/** Returns a deep copy of `echarts` with each reference replaced by `replace(found)`. */
+export function replaceRefs(echarts: Record<string, any>, refs: FoundRef[], replace: (r: FoundRef) => unknown): Record<string, any> {
+  const copy = deepCopy(echarts);
+  for (const r of refs) {
+    let target: any = copy;
+    for (const p of r.path.slice(0, -1)) target = target[p];
+    target[r.path[r.path.length - 1]] = replace(r);
+  }
+  return copy;
+}
+
+/** Deep copy for plain config data; functions and class instances are kept by reference. */
+export function deepCopy<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(deepCopy) as T;
+  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = deepCopy(v);
+    return out as T;
+  }
+  return value;
+}

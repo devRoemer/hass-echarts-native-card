@@ -1,0 +1,434 @@
+// @vitest-environment happy-dom
+// buildOptions: references resolved, "we only fill what is empty", user always wins.
+
+import { beforeAll, describe, expect, it } from "vitest";
+import { bandRenderItem, bucketLabels, buildOptions, dataUpdate, dayBucket, refAt, resolveSeries, type BuildContext } from "../src/options";
+import { findRefs, type FoundRef } from "../src/refs";
+import { echartsLocale, formatNumber } from "../src/format";
+import { toolboxTexts } from "../src/localize";
+import { echartsTheme } from "../src/theme";
+import type { HassEntity, HomeAssistant, SeriesPoint } from "../src/types";
+
+const H = 3_600_000;
+const D = 86_400_000;
+
+const state = (entity_id: string, s: string, attributes: Record<string, unknown> = {}): HassEntity => ({
+  entity_id,
+  state: s,
+  attributes,
+  last_changed: "",
+  last_updated: "",
+});
+
+const hass: HomeAssistant = {
+  states: {
+    "sensor.t": state("sensor.t", "21.46", { friendly_name: "Temp", unit_of_measurement: "°C" }),
+    "sensor.h": state("sensor.h", "55", { friendly_name: "Hum", unit_of_measurement: "%" }),
+    "sensor.off": state("sensor.off", "unavailable", { friendly_name: "Off" }),
+  },
+  entities: { "sensor.t": { entity_id: "sensor.t", display_precision: 1 } },
+  config: { time_zone: "Europe/Berlin" },
+  locale: { language: "de", number_format: "language" },
+  language: "de",
+  themes: { darkMode: false },
+  connection: { subscribeMessage: async () => async () => undefined },
+  callWS: async () => ({}) as any,
+  formatEntityState: (s) => `${s.state} ${s.attributes.unit_of_measurement ?? ""}`.trim(),
+};
+
+beforeAll(() => {
+  document.documentElement.style.setProperty("--primary-text-color", "#111111");
+  document.documentElement.style.setProperty("--secondary-text-color", "#666666");
+  document.documentElement.style.setProperty("--divider-color", "#dddddd");
+  document.documentElement.style.setProperty("--card-background-color", "#fafafa");
+  document.documentElement.style.setProperty("--primary-color", "#03a9f4");
+  document.documentElement.style.setProperty("--my-red", "#ff0000");
+});
+
+/** Builds the options; time series get two points, `data` overrides them per series index. */
+function build(echarts: Record<string, any>, extra: Partial<BuildContext> = {}, data: Record<number, SeriesPoint[]> = {}) {
+  const refs = findRefs(echarts, {});
+  const seriesData = new Map<FoundRef, SeriesPoint[]>();
+  refs.forEach((r) => r.kind === "series" && seriesData.set(r, data[r.seriesIndex!] ?? [[0, 1], [1, 2]]));
+  const ctx: BuildContext = { echarts, refs, hass, el: document.documentElement, timeZone: "Europe/Berlin", seriesData, transforms: new Map(), ...extra };
+  return { options: buildOptions(ctx), ctx };
+}
+
+const ts = { series: [{ data: { ha_entity: "sensor.t" } }] };
+const pie = (...entities: string[]) => ({ series: [{ type: "pie", data: entities.map((ha_entity) => ({ ha_entity })) }] });
+
+describe("fills only what is empty", () => {
+  it("defaults for time series", () => {
+    const { options } = build(ts, { range: { start: 1000, end: 2000 } });
+    expect(options.animation).toBe(false);
+    expect(options.tooltip).toEqual({ trigger: "axis" });
+    expect(options.series[0]).toMatchObject({ type: "line", showSymbol: false, name: "Temp" });
+    expect(options.xAxis).toMatchObject({ type: "time", min: 1000, max: 2000 });
+    expect(options.yAxis).toMatchObject({ scale: true });
+    expect(options.legend).toBeUndefined();
+    expect(options.grid).toMatchObject({ top: 16, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "axisLabel" });
+  });
+  it("user values win", () => {
+    const { options } = build(
+      { animation: true, tooltip: { trigger: "item" }, xAxis: { type: "value", min: 5 }, yAxis: { scale: false }, grid: { top: 0 }, series: [{ type: "scatter", data: { ha_entity: "sensor.t" } }] },
+      { range: { start: 1000, end: 2000 } },
+    );
+    expect(options.animation).toBe(true);
+    expect(options.tooltip.trigger).toBe("item");
+    expect(options.series[0].type).toBe("scatter");
+    expect(options.series[0].showSymbol).toBeUndefined();
+    expect(options.xAxis).toEqual({ type: "value", min: 5 });
+    expect(options.yAxis.scale).toBe(false);
+    expect(options.grid).toEqual({ top: 0 });
+  });
+  it("a user's min or max leaves the span alone", () => {
+    expect(build({ ...ts, xAxis: { max: 9 } }, { range: { start: 1000, end: 2000 } }).options.xAxis).toMatchObject({ type: "time", max: 9 });
+    expect(build({ ...ts, xAxis: { max: 9 } }, { range: { start: 1000, end: 2000 } }).options.xAxis.min).toBeUndefined();
+  });
+  it("bars start at zero, other series fit the axis to the data", () => {
+    const { options } = build({ series: [{ type: "bar", data: { ha_entity: "sensor.t" } }, { type: "line", yAxisIndex: 1, data: { ha_entity: "sensor.h" } }], yAxis: [{}, {}] });
+    expect(options.yAxis[0].scale).toBeUndefined();
+    expect(options.yAxis[1].scale).toBe(true);
+  });
+  it("charts without axes get none", () => {
+    const { options } = build(pie("sensor.t", "sensor.h"));
+    expect(options.xAxis).toBeUndefined();
+    expect(options.yAxis).toBeUndefined();
+    expect(options.grid).toBeUndefined();
+    expect(options.tooltip.trigger).toBe("item");
+  });
+  it("only the first x-axis of several is the time axis", () => {
+    const { options } = build({ ...ts, xAxis: [{}, { type: "category" }] }, { range: { start: 1, end: 2 } });
+    expect(options.xAxis[0]).toMatchObject({ type: "time", min: 1, max: 2 });
+    expect(options.xAxis[1]).toEqual({ type: "category" });
+  });
+});
+
+describe("names and legend", () => {
+  it("names series after the entity", () => {
+    const { options } = build({ series: [{ data: { ha_entity: "sensor.t" } }, { name: "Mine", data: { ha_entity: "sensor.h" } }] });
+    expect(options.series.map((s: any) => s.name)).toEqual(["Temp", "Mine"]);
+  });
+  it("names attribute series with the attribute", () => {
+    expect(build({ series: [{ data: { ha_entity: "sensor.t", attribute: "x" } }] }).options.series[0].name).toBe("Temp x");
+  });
+  it("turns item references into named values (pie slices)", () => {
+    const { options } = build({ series: [{ type: "pie", data: [{ ha_entity: "sensor.t" }, { name: "Own", value: { ha_entity: "sensor.h" } }, 7] }] });
+    expect(options.series[0].data).toEqual([{ name: "Temp", value: 21.46 }, { name: "Own", value: 55 }, 7]);
+  });
+  it("shows a legend for more than one series or slice, below the chart", () => {
+    expect(build({ series: [{ data: { ha_entity: "sensor.t" } }, { data: { ha_entity: "sensor.h" } }] }).options.legend).toEqual({ type: "scroll", bottom: 0 });
+    const round = build(pie("sensor.t", "sensor.h")).options;
+    expect(round.legend).toEqual({ type: "scroll", bottom: 0 });
+    // Room for the legend below the pie.
+    expect(round.series[0]).toMatchObject({ center: ["50%", "45%"], radius: "65%" });
+    expect(build({ ...pie("sensor.t"), legend: { right: 0 } }).options.legend).toEqual({ right: 0 });
+  });
+  it("leaves room for the legend, a title and the toolbox", () => {
+    expect(build({ series: [{ data: { ha_entity: "sensor.t" } }, { data: { ha_entity: "sensor.h" } }] }).options.grid).toMatchObject({ top: 16, bottom: 36 });
+    expect(build({ ...ts, title: { text: "T" } }).options.grid.top).toBe(40);
+    expect(build({ ...ts, dataZoom: { type: "inside" } }, { zoom: true, range: { start: 1, end: 2 } }).options.grid.top).toBe(36);
+    expect(build({ ...ts, legend: { show: false } }).options.grid.bottom).toBe(8);
+  });
+});
+
+describe("names from HA", () => {
+  const rooms: HomeAssistant = {
+    ...hass,
+    states: {
+      ...hass.states,
+      "sensor.k": state("sensor.k", "18", { friendly_name: "Thermometer Temperatur", unit_of_measurement: "°C" }),
+      "sensor.w": state("sensor.w", "20", { friendly_name: "Thermometer Temperatur", unit_of_measurement: "°C" }),
+    },
+    // Like HA: device and entity name by default, area in front when asked for.
+    formatEntityName: (s, parts) =>
+      parts ? (({ "sensor.k": "Küche Thermometer Temperatur", "sensor.w": "Wohnzimmer Thermometer Temperatur" })[s.entity_id] ?? "?") : s.attributes.friendly_name,
+  };
+  it("come from HA's formatEntityName (device and entity name), as in HA's own cards", () => {
+    const heating: HomeAssistant = {
+      ...hass,
+      states: { ...hass.states, "sensor.m": state("sensor.m", "20", { friendly_name: "Median Temperatur", unit_of_measurement: "°C" }) },
+      formatEntityName: (s) => (s.entity_id === "sensor.m" ? "Heizkreis Fußboden Median Temperatur" : s.attributes.friendly_name),
+    };
+    expect(build({ series: [{ data: { ha_entity: "sensor.m" } }] }, { hass: heating }).options.series[0].name).toBe("Heizkreis Fußboden Median Temperatur");
+    expect(build(pie("sensor.m"), { hass: heating }).options.series[0].data[0].name).toBe("Heizkreis Fußboden Median Temperatur");
+    // Older HA without the helper, or a helper that fails: the friendly_name attribute.
+    expect(build({ series: [{ data: { ha_entity: "sensor.m" } }] }, { hass: { ...heating, formatEntityName: undefined } }).options.series[0].name).toBe("Median Temperatur");
+    const failing = { ...heating, formatEntityName: () => { throw new Error("registry not loaded"); } };
+    expect(build({ series: [{ data: { ha_entity: "sensor.m" } }] }, { hass: failing }).options.series[0].name).toBe("Median Temperatur");
+  });
+  it("names that would repeat get area and device from HA, unique ones stay short", () => {
+    const { options } = build({ series: [{ data: { ha_entity: "sensor.k" } }, { data: { ha_entity: "sensor.w" } }, { data: { ha_entity: "sensor.h" } }] }, { hass: rooms });
+    expect(options.series.map((s: any) => s.name)).toEqual(["Küche Thermometer Temperatur", "Wohnzimmer Thermometer Temperatur", "Hum"]);
+    expect(build(pie("sensor.k", "sensor.w"), { hass: rooms }).options.series[0].data.map((d: any) => d.name)).toEqual(["Küche Thermometer Temperatur", "Wohnzimmer Thermometer Temperatur"]);
+  });
+  it("without formatEntityName (older HA) duplicates fall back to the entity ID", () => {
+    const { options } = build({ series: [{ data: { ha_entity: "sensor.k" } }, { data: { ha_entity: "sensor.w" } }] }, { hass: { ...rooms, formatEntityName: undefined } });
+    expect(options.series.map((s: any) => s.name)).toEqual(["sensor.k", "sensor.w"]);
+  });
+});
+
+describe("time formatting", () => {
+  const day = { start: Date.parse("2026-11-27T23:00:00Z"), end: Date.parse("2026-11-28T23:00:00Z") };
+  const noon = Date.parse("2026-11-28T12:00:00Z");
+  it("labels short spans with times in the HA language and zone, midnight with the date", () => {
+    const { options } = build(ts, { range: day });
+    expect(options.xAxis.axisLabel.formatter(noon)).toBe("13:00");
+    expect(options.xAxis.axisLabel.formatter(day.start)).toBe("28. Nov.");
+    expect(options.xAxis.axisLabel.hideOverlap).toBe(true);
+    expect(build(ts, { range: day, timeZone: "America/New_York" }).options.xAxis.axisLabel.formatter(noon)).toBe("07:00");
+  });
+  it("follows the 12/24 h setting of the HA profile", () => {
+    const en = { ...hass, locale: { language: "en" } };
+    expect(build(ts, { range: day, hass: en }).options.xAxis.axisLabel.formatter(noon)).toBe("01:00 PM");
+    expect(build(ts, { range: day, hass: { ...hass, locale: { language: "en", time_format: "24" } } }).options.xAxis.axisLabel.formatter(noon)).toBe("13:00");
+  });
+  it("labels long spans with dates", () => {
+    expect(build(ts, { range: { start: 0, end: 7 * D } }).options.xAxis.axisLabel.formatter(noon)).toBe("28. Nov.");
+    expect(build(ts, { range: { start: 0, end: 365 * D } }).options.xAxis.axisLabel.formatter(noon)).toBe("Nov. 2026");
+  });
+  it("the tooltip names the time in the HA zone", () => {
+    expect(build(ts, { range: day }).options.xAxis.axisPointer.label.formatter({ value: noon })).toContain("13:00");
+  });
+  it("keeps the user's formatters", () => {
+    const own = () => "x";
+    const { options } = build({ ...ts, xAxis: { axisLabel: { formatter: own }, axisPointer: { label: { formatter: own } } } }, { range: day });
+    expect(options.xAxis.axisLabel.formatter).toBe(own);
+    expect(options.xAxis.axisPointer.label.formatter).toBe(own);
+  });
+  it("builds the ECharts locale from the HA language", () => {
+    const locale = echartsLocale("de", toolboxTexts(hass));
+    expect(locale.time.month[2]).toBe("März");
+    expect(locale.time.dayOfWeek[0]).toBe("Sonntag");
+    expect(locale.time.monthAbbr).toHaveLength(12);
+    expect(locale.toolbox).toMatchObject({ restore: { title: "Zoom zurücksetzen" }, saveAsImage: { title: "Bild herunterladen" } });
+    expect(echartsLocale("en").toolbox).toBeUndefined();
+  });
+});
+
+describe("value formatting", () => {
+  it("formats tooltip values per series with precision and unit in the HA language", () => {
+    const { options } = build({ series: [{ data: { ha_entity: "sensor.t" } }, { data: { ha_entity: "sensor.h" } }] });
+    expect(options.series[0].tooltip.valueFormatter(21.46)).toBe("21,5 °C");
+    expect(options.series[1].tooltip.valueFormatter(55)).toBe("55 %");
+    expect(options.series[0].tooltip.valueFormatter(null)).toBe("–");
+    expect(options.series[0].tooltip.valueFormatter([1, 2])).toBe("1,0 °C – 2,0 °C");
+  });
+  it("formats pie slices with the unit of their own entity", () => {
+    const f = build(pie("sensor.t", "sensor.h")).options.series[0].tooltip.valueFormatter;
+    expect(f(21.46, 0)).toBe("21,5 °C");
+    expect(f(55, 1)).toBe("55 %");
+  });
+  it("formats y-axis labels per axis via yAxisIndex", () => {
+    const { options } = build({ series: [{ data: { ha_entity: "sensor.t" } }, { yAxisIndex: 1, data: { ha_entity: "sensor.h" } }], yAxis: [{}, { position: "right" }] });
+    expect(options.yAxis[0].axisLabel.formatter(20)).toBe("20,0 °C");
+    expect(options.yAxis[1].axisLabel.formatter(50)).toBe("50 %");
+  });
+  it("mixed units on one axis: numbers only", () => {
+    expect(build({ series: [{ data: { ha_entity: "sensor.t" } }, { data: { ha_entity: "sensor.h" } }] }).options.yAxis.axisLabel.formatter(5)).toBe("5");
+  });
+  it("follows the profile's number format, also 1'234'567.89 (quote_decimal) with German as language", () => {
+    const fmt = (number_format: string) => formatNumber({ locale: { language: "de", number_format } } as unknown as HomeAssistant, 1234567.891, 2);
+    // The apostrophe is ' or ’ depending on the ICU version.
+    expect(fmt("quote_decimal")).toMatch(/^1['’]234['’]567\.89$/);
+    expect(fmt("language")).toBe("1.234.567,89");
+    expect(fmt("comma_decimal")).toBe("1,234,567.89");
+  });
+  it("never shows a minus zero (values that round to 0, axis ticks at -0)", () => {
+    const { options } = build(ts);
+    expect(options.series[0].tooltip.valueFormatter(-0.04)).toBe("0,0 °C");
+    expect(options.yAxis.axisLabel.formatter(-0)).toBe("0,0 °C");
+    expect(options.yAxis.axisLabel.formatter(-0.5)).toBe("-0,5 °C");
+  });
+  it("keeps the user's formatters and leaves category axes alone", () => {
+    const f = () => "x";
+    expect(build({ ...ts, yAxis: { axisLabel: { formatter: f } } }).options.yAxis.axisLabel.formatter).toBe(f);
+    expect(build({ ...ts, series: [{ data: { ha_entity: "sensor.t" }, tooltip: { valueFormatter: f } }] }).options.series[0].tooltip.valueFormatter).toBe(f);
+    expect(build({ ...ts, yAxis: { type: "category" } }).options.yAxis.axisLabel).toBeUndefined();
+  });
+});
+
+describe("live references", () => {
+  it("number and text positions", () => {
+    const { options } = build({
+      title: { text: { ha_entity: "sensor.t" }, subtext: { ha_entity: "sensor.h" } },
+      series: [{ data: { ha_entity: "sensor.t" }, markLine: { data: [{ yAxis: { ha_entity: "sensor.h" } }] } }],
+    });
+    expect(options.title).toMatchObject({ text: "21.46 °C", subtext: "55 %" });
+    expect(options.series[0].markLine.data[0].yAxis).toBe(55);
+  });
+  it("values inside data (category bars, radar)", () => {
+    const { options } = build({ series: [{ type: "radar", data: [{ name: "Load", value: [{ ha_entity: "sensor.t" }, { ha_entity: "sensor.h" }] }] }] });
+    expect(options.series[0].data).toEqual([{ name: "Load", value: [21.46, 55] }]);
+  });
+  it("unavailable is null, or 0 with fill zero; missing entities are null", () => {
+    expect(build({ series: [{ type: "pie", data: [{ ha_entity: "sensor.off" }] }] }).options.series[0].data[0].value).toBeNull();
+    expect(build({ series: [{ type: "pie", data: [{ ha_entity: "sensor.off", fill: "zero" }] }] }).options.series[0].data[0].value).toBe(0);
+    expect(build(pie("sensor.nope")).options.series[0].data[0].value).toBeNull();
+  });
+  it("resolveSeries returns the same series as buildOptions, apart from what buildOptions adds", () => {
+    const { options, ctx } = build({ series: [{ type: "bar", data: { ha_entity: "sensor.t" } }] });
+    const { series } = resolveSeries(ctx);
+    expect((series[0] as any).data).toEqual(options.series[0].data);
+  });
+  it("combines live values of several entities and names the series after all of them", () => {
+    const { options } = build({
+      title: { text: { ha_entity: ["sensor.t", "sensor.h"], combine: "sum" }, subtext: { ha_entity: ["sensor.t", "sensor.off"], combine: "sum" } },
+      series: [
+        { data: { ha_entity: ["sensor.t", "sensor.h"], combine: "max" }, markLine: { data: [{ yAxis: { ha_entity: ["sensor.t", "sensor.h"], combine: "diff" } }] } },
+        { data: { ha_entity: ["sensor.t", "sensor.h"], combine: "sum" } },
+      ],
+    });
+    expect(options.title).toMatchObject({ text: "76,5 °C", subtext: "–" });
+    expect(options.series[0].markLine.data[0].yAxis).toBeCloseTo(-33.54);
+    expect(options.series.map((s: any) => s.name)).toEqual(["max(Temp, Hum)", "Temp + Hum"]);
+  });
+  it("reduces pie slices from the data of the span", () => {
+    const echarts = { series: [{ type: "pie", data: [{ ha_entity: "sensor.t", reduce: "sum" }, { ha_entity: "sensor.h" }] }] };
+    const refs = findRefs(echarts, {});
+    const seriesData = new Map<FoundRef, SeriesPoint[]>([[refs[0], [[0, 2], [1, 3]]]]);
+    const { options } = build(echarts, { refs, seriesData, range: { start: 0, end: 2 } });
+    expect(options.series[0].data.map((d: any) => d.value)).toEqual([5, 55]);
+  });
+});
+
+describe("theme", () => {
+  it("takes colors from HA variables, for every axis", () => {
+    const theme = echartsTheme(document.documentElement, false);
+    expect(theme.textStyle.color).toBe("#666666");
+    expect(theme.title.textStyle.color).toBe("#111111");
+    expect(theme.tooltip).toMatchObject({ backgroundColor: "#fafafa", borderColor: "#dddddd" });
+    for (const axis of ["timeAxis", "valueAxis", "categoryAxis", "logAxis"]) expect(theme[axis].splitLine.lineStyle.color).toBe("#dddddd");
+    expect(theme.backgroundColor).toBe("transparent");
+    expect(theme.radar.splitLine.lineStyle.color).toBe("#dddddd");
+    expect(theme.gauge).toMatchObject({ axisLine: { lineStyle: { color: [[1, "#dddddd"]] } }, detail: { color: "#111111" } });
+  });
+  it("resolves var() with fallbacks in the options", () => {
+    const { options } = build({ color: ["var(--my-red)", "var(--nope, #00ff00)"], series: [{ itemStyle: { color: "var(--my-red)" }, data: { ha_entity: "sensor.t" } }] });
+    expect(options.color).toEqual(["#ff0000", "#00ff00"]);
+    expect(options.series[0].itemStyle.color).toBe("#ff0000");
+  });
+});
+
+describe("shapes", () => {
+  const g = (func: string) => ({ ha_entity: "sensor.t", group: { every: "1h", func } });
+  it("candlestick points are [t, open, close, low, high]", () => {
+    const { options } = build({ series: [{ type: "candlestick", data: g("ohlc") }] }, {}, { 0: [{ x: 1, y: [1, 4, 0, 2] }, { x: 2, y: null }] });
+    expect(options.series[0].data).toEqual([[1, 1, 2, 0, 4]]);
+  });
+  it("boxplot points are [t, min, q1, median, q3, max]", () => {
+    const { options } = build({ series: [{ type: "boxplot", data: g("box") }] }, {}, { 0: [{ x: 1, y: [0, 1, 2, 3, 4] }] });
+    expect(options.series[0].data).toEqual([[1, 0, 1, 2, 3, 4]]);
+  });
+  it("a range on a custom series is a band the card draws, unless the series has its own renderItem", () => {
+    const { options } = build({ series: [{ type: "custom", data: g("range") }] }, {}, { 0: [{ x: 1, y: [0, 2] }] });
+    expect(options.series[0]).toMatchObject({ data: [[1, 0, 2]], renderItem: bandRenderItem, encode: { x: 0, y: [1, 2] } });
+    const own = () => null;
+    expect(build({ series: [{ type: "custom", renderItem: own, data: g("range") }] }).options.series[0].renderItem).toBe(own);
+  });
+  it("the band joins each point to the next, with gaps where values are missing", () => {
+    const points = [[0, 1, 3], [10, 2, 4], [20, NaN, NaN]];
+    const api = { value: (d: number, i: number) => points[i][d], coord: ([x, y]: number[]) => [x * 10, y * 10], visual: () => "#123456" };
+    const quad = bandRenderItem({ dataIndexInside: 0, dataInsideLength: 3 }, api) as any;
+    expect(quad.shape.points).toEqual([[0, 10], [100, 20], [100, 40], [0, 30]]);
+    expect(quad.style).toMatchObject({ fill: "#123456", opacity: 0.35 });
+    expect(bandRenderItem({ dataIndexInside: 1, dataInsideLength: 3 }, api)).toBeNull();
+    expect(bandRenderItem({ dataIndexInside: 2, dataInsideLength: 3 }, api)).toBeNull();
+  });
+});
+
+describe("heatmap pivot", () => {
+  const echarts = { series: [{ type: "heatmap", data: { ha_entity: "sensor.t", group: { every: "1h", func: "avg" }, pivot: "day" } }] };
+  const day = Date.UTC(2026, 10, 27);
+  const data = { 0: [[day + H / 2, 21.46], [day + 24 * H + H / 2, 20], [day + 24 * H + 1.5 * H, 22]] as SeriesPoint[] };
+  it("turns the points into cells, with rows and columns as category axes", () => {
+    const { options } = build(echarts, { timeZone: "UTC" }, data);
+    expect(options.series[0].data).toEqual([[0, 0, 21.46], [0, 1, 20], [1, 1, 22]]);
+    expect(options.xAxis).toMatchObject({ type: "category", data: ["00", "01"], splitLine: { show: false } });
+    expect(options.yAxis).toMatchObject({ type: "category", data: ["Fr., 27. Nov.", "Sa., 28. Nov."] });
+    expect(options.legend).toBeUndefined();
+  });
+  it("shades from the card background to the series color, with values in the cells while they fit", () => {
+    const { options } = build(echarts, { timeZone: "UTC" }, data);
+    expect(options.visualMap).toMatchObject({ show: false, min: 20, max: 22, inRange: { color: ["#fafafa", "#03a9f4"] } });
+    expect(options.series[0].label.show).toBe(true);
+    expect(options.series[0].label.formatter({ value: [0, 0, 21.46] })).toBe("21,5");
+    expect(options.series[0].tooltip.valueFormatter([0, 0, 21.46])).toBe("21,5 °C");
+    expect(options.series[0].itemStyle).toMatchObject({ borderColor: "#fafafa", borderWidth: 2 });
+    const colored = build({ series: [{ ...echarts.series[0], itemStyle: { color: "#ef6c00" } }] }, { timeZone: "UTC" }, data).options;
+    expect(colored.visualMap.inRange.color[1]).toBe("#ef6c00");
+  });
+});
+
+describe("day, week and month buckets", () => {
+  const g = (every: string, func = "avg") => ({ data: { ha_entity: "sensor.t", group: { every, func } } });
+  const day = Date.UTC(2026, 10, 22);
+  it("labels each bucket under its middle, with ticks on the borders", () => {
+    const { options } = build({ series: [g("1d", "max")] }, { timeZone: "UTC", range: { start: day, end: day + 7 * D } });
+    expect(options.xAxis.axisLabel.customValues).toEqual(Array.from({ length: 7 }, (_, i) => day + i * D + D / 2));
+    expect(options.xAxis.axisTick.customValues).toHaveLength(8);
+    expect(options.xAxis.axisLabel.formatter(day + D / 2)).toBe("22. Nov.");
+    expect(options.xAxis.axisPointer.label.formatter({ value: day + D / 2 })).toBe("So., 22. Nov. 2026");
+    expect(options.xAxis.splitLine.show).toBe(false);
+  });
+  it("months are labeled with month and year", () => {
+    const start = Date.UTC(2025, 10, 1);
+    const { options } = build({ series: [g("1mo", "last")] }, { timeZone: "UTC", range: { start, end: Date.UTC(2026, 11, 1) } });
+    expect(options.xAxis.axisLabel.customValues).toHaveLength(13);
+    expect(options.xAxis.axisLabel.formatter(Date.UTC(2025, 10, 16))).toBe("Nov. 2025");
+  });
+  it("rolling spans, mixed buckets and own labels keep the time axis labels", () => {
+    expect(build({ series: [g("1d")] }, { timeZone: "UTC", range: { start: day + H, end: day + 7 * D } }).options.xAxis.axisLabel.customValues).toBeUndefined();
+    expect(build({ series: [g("1d")], xAxis: { axisLabel: { customValues: [1] } } }, { timeZone: "UTC", range: { start: day, end: day + D } }).options.xAxis.axisLabel.customValues).toEqual([1]);
+    expect(bucketLabels({ refs: findRefs({ series: [g("1d")] }, {}), timeZone: "UTC" })).toBeUndefined();
+  });
+  it("needs every series in the same bucket of a day or more", () => {
+    expect(dayBucket(findRefs({ series: [g("1d"), g("1h")] }, {}))).toBe(0);
+    expect(dayBucket(findRefs({ series: [g("1h")] }, {}))).toBe(0);
+    expect(dayBucket(findRefs({ series: [{ data: { ha_entity: "sensor.t" } }] }, {}))).toBe(0);
+    expect(dayBucket(findRefs({ series: [g("1mo", "last")] }, {}))).toBeCloseTo(30.44 * D);
+  });
+});
+
+describe("zoom", () => {
+  const zoomable = { dataZoom: [{ type: "inside" }, { type: "slider", start: 50 }, { type: "inside", yAxisIndex: 0 }], series: [{ data: { ha_entity: "sensor.t" } }] };
+  it("keeps the window of x-axis zooms at the shown range and the axis at the extent", () => {
+    const { options } = build(zoomable, { zoom: true, range: { start: 1000, end: 2000 }, extent: { start: 500, end: 2000 } });
+    expect(options.dataZoom[0]).toMatchObject({ startValue: 1000, endValue: 2000 });
+    expect(options.dataZoom[1]).toEqual({ type: "slider", startValue: 1000, endValue: 2000 });
+    expect(options.dataZoom[2]).toEqual({ type: "inside", yAxisIndex: 0 });
+    expect(options.xAxis).toMatchObject({ min: 500, max: 2000 });
+  });
+  it("adds a toolbox with zoom, reset and download unless set", () => {
+    const { options } = build(zoomable, { zoom: true, range: { start: 1000, end: 2000 } });
+    expect(Object.keys(options.toolbox.feature)).toEqual(["dataZoom", "restore", "saveAsImage"]);
+    expect(build({ ...zoomable, toolbox: { show: false } }, { zoom: true, range: { start: 1, end: 2 } }).options.toolbox).toEqual({ show: false });
+    expect(build(ts).options.toolbox).toBeUndefined();
+  });
+  it("a data update sends the data, the x range and the windows the card keeps", () => {
+    const { options } = build({ ...zoomable, xAxis: [{}, {}] }, { zoom: true, range: { start: 1000, end: 2000 }, extent: { start: 500, end: 2000 } });
+    expect(dataUpdate(options)).toEqual({
+      series: [{ data: options.series[0].data }],
+      xAxis: [{ min: 500, max: 2000 }],
+      dataZoom: [{ startValue: 1000, endValue: 2000 }, { startValue: 1000, endValue: 2000 }, {}],
+    });
+  });
+  it("a data update moves bucket labels with the span", () => {
+    const day = Date.UTC(2026, 10, 22);
+    const { options } = build({ series: [{ data: { ha_entity: "sensor.t", group: { every: "1d", func: "max" } } }, 5] }, { timeZone: "UTC", range: { start: day, end: day + 2 * D } });
+    const update = dataUpdate(options);
+    expect(update.series).toEqual([{ data: options.series[0].data }, {}]);
+    expect(update.xAxis[0]).toEqual({ min: day, max: day + 2 * D, axisLabel: { customValues: [day + D / 2, day + 1.5 * D] }, axisTick: { customValues: [day, day + D, day + 2 * D] } });
+    expect(dataUpdate({ series: { data: [1] } })).toEqual({ series: [{ data: [1] }] });
+  });
+});
+
+describe("clicks", () => {
+  it("find the entity of the clicked item, series, or the first one", () => {
+    const refs = findRefs({ series: [{ data: { ha_entity: "sensor.a" } }, { type: "pie", data: [{ ha_entity: "sensor.b" }, { ha_entity: "sensor.c" }] }] }, {});
+    expect(refAt(refs, 0)?.ref.ha_entity).toBe("sensor.a");
+    expect(refAt(refs, 1, 1)?.ref.ha_entity).toBe("sensor.c");
+    expect(refAt(refs, -1)?.ref.ha_entity).toBe("sensor.a");
+    expect(refAt(findRefs({ title: { text: { ha_entity: "sensor.x" } } }, {}), -1)?.ref.ha_entity).toBe("sensor.x");
+  });
+});

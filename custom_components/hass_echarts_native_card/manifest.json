@@ -1,0 +1,15 @@
+{
+  "domain": "hass_echarts_native_card",
+  "name": "ECharts Native Card",
+  "categories": ["productivity_information"],
+  "codeowners": ["@devRoemer"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http"],
+  "documentation": "https://github.com/devRoemer/hass-echarts-native-card",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/devRoemer/hass-echarts-native-card/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

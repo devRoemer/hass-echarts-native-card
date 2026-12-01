@@ -1,0 +1,19 @@
+# One bar per calendar month over the last 13 months, the current month included.
+type: custom:hass-echarts-native-card
+span:
+  start: month
+  offset: -12mo
+  duration: 13mo
+echarts:
+  series:
+    - name: Monthly COP
+      type: bar
+      barWidth: 70%
+      data:
+        ha_entity: sensor.cop_this_month
+        source: statistics
+        period: hour
+        stat: mean
+        group:
+          every: 1mo
+          func: last

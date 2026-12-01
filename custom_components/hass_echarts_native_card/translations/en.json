@@ -1,0 +1,50 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Install ECharts",
+        "description": "The card uses ECharts, which is downloaded from the npm registry and served by Home Assistant. ECharts is licensed under Apache 2.0: [ECharts license (Apache 2.0)]({license_url})",
+        "data": {
+          "echarts_version": "ECharts version"
+        },
+        "data_description": {
+          "echarts_version": "Pick the version whose documentation you follow. New versions show up under Settings → Updates."
+        }
+      }
+    },
+    "error": {
+      "download_failed": "Downloading ECharts failed. Check the logs and try again."
+    },
+    "abort": {
+      "cannot_connect": "The npm registry (registry.npmjs.org) cannot be reached.",
+      "single_instance_allowed": "ECharts is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "ECharts version",
+        "data": {
+          "echarts_version": "ECharts version"
+        },
+        "data_description": {
+          "echarts_version": "Switching versions reloads the card. Reload open browser tabs afterwards."
+        },
+        "description": "ECharts is downloaded from the npm registry. It is licensed under Apache 2.0: [ECharts license (Apache 2.0)]({license_url})"
+      }
+    },
+    "error": {
+      "download_failed": "Downloading ECharts failed. Check the logs and try again."
+    },
+    "abort": {
+      "cannot_connect": "The npm registry (registry.npmjs.org) cannot be reached."
+    }
+  },
+  "entity": {
+    "update": {
+      "echarts": {
+        "name": "ECharts"
+      }
+    }
+  }
+}

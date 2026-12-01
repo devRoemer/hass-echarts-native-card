@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>hass-echarts-native-card</title>
+    <style>
+      body {
+        font-family: Roboto, system-ui, sans-serif;
+        margin: 16px;
+      }
+      #cards {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 24px;
+        align-items: flex-start;
+      }
+      h3 {
+        font-size: 13px;
+        font-weight: 500;
+        margin: 0 0 6px;
+        max-width: 480px;
+      }
+      .config-error {
+        color: var(--error-color);
+        border: 1px solid var(--error-color);
+        border-radius: 12px;
+        padding: 12px;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <p>
+      <label><input type="checkbox" id="dark" /> dark mode</label>
+      · group:
+      <select id="group">
+        <option value="">all</option>
+        <option>type</option>
+        <option>range</option>
+        <option>data</option>
+        <option>layout</option>
+        <option>error</option>
+      </select>
+      · <a href="?bundle=1">production bundle (like HA)</a> · <a href="?">sources (HMR)</a>
+    </p>
+    <div id="cards"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

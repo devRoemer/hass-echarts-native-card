@@ -1,0 +1,50 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ECharts installieren",
+        "description": "Die Karte verwendet ECharts. Es wird aus der npm-Registry heruntergeladen und von Home Assistant ausgeliefert. ECharts steht unter der Apache-2.0-Lizenz: [ECharts-Lizenz]({license_url})",
+        "data": {
+          "echarts_version": "ECharts-Version"
+        },
+        "data_description": {
+          "echarts_version": "Wähle die Version, deren Dokumentation du verwendest. Neue Versionen erscheinen unter Einstellungen → Updates."
+        }
+      }
+    },
+    "error": {
+      "download_failed": "Das Herunterladen von ECharts ist fehlgeschlagen. Prüfe die Protokolle und versuche es erneut."
+    },
+    "abort": {
+      "cannot_connect": "Die npm-Registry (registry.npmjs.org) ist nicht erreichbar.",
+      "single_instance_allowed": "ECharts ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "ECharts-Version",
+        "data": {
+          "echarts_version": "ECharts-Version"
+        },
+        "data_description": {
+          "echarts_version": "Ein Versionswechsel lädt die Karte neu. Lade danach offene Browser-Tabs neu."
+        },
+        "description": "ECharts wird aus der npm-Registry heruntergeladen. Es steht unter der Apache-2.0-Lizenz: [ECharts-Lizenz]({license_url})"
+      }
+    },
+    "error": {
+      "download_failed": "Das Herunterladen von ECharts ist fehlgeschlagen. Prüfe die Protokolle und versuche es erneut."
+    },
+    "abort": {
+      "cannot_connect": "Die npm-Registry (registry.npmjs.org) ist nicht erreichbar."
+    }
+  },
+  "entity": {
+    "update": {
+      "echarts": {
+        "name": "ECharts"
+      }
+    }
+  }
+}
