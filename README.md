@@ -609,7 +609,7 @@ The card sets a few options so that charts look like Home Assistant out of the b
 | `series[].center`, `series[].radius` | pies with a legend: room for it below |
 | heatmaps (`pivot`) | the rows and columns as category axes, `visualMap` from the card background to the series color, numbers in the cells up to 12 columns, gaps in the card color |
 | `series[].renderItem`, `series[].encode` | a `custom` series with `func: range`: a band from minimum to maximum |
-| `dataZoom[].startValue`, `endValue` and `toolbox` | with a `dataZoom` on the time axis: the window the card keeps, and zoom, reset and download buttons |
+| `dataZoom[].startValue`, `endValue`, `filterMode` and `toolbox` | with a `dataZoom` on the time axis: the window the card keeps, lines drawn through to the window edges (`none`), and zoom, reset and download buttons |
 | theme | text, axes, legend, tooltip and toolbox in the colors and font of your Home Assistant theme, also in dark mode |
 | locale | month and day names and the toolbox texts in your HA language |
 

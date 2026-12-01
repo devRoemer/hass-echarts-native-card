@@ -889,3 +889,18 @@ test("the toolbox is drawn in HA colors", async ({ page }) => {
   const color = await page.evaluate((i) => (window as any).__mounted[i].el.chart.getModel().getComponent("toolbox").get(["iconStyle", "borderColor"]), index);
   expect(color).toBe("#5e5e5e");
 });
+
+test("zoomable lines of sensors that report rarely run to the window edges", async ({ page }) => {
+  await openHarness(page);
+  // The window sensor changes a few times a day: with ECharts' default dataZoom filter, the line would only start at
+  // its first change inside the window.
+  const { index } = await mount(page, { echarts: { dataZoom: [{ type: "inside" }], series: [{ data: { ha_entity: "binary_sensor.window" } }] } });
+  await settle(page, index);
+  const r = await page.evaluate((i) => {
+    const el = (window as any).__mounted[i].el;
+    const data = el.chart.getOption().series[0].data as [number, number][];
+    return { points: data.length, drawn: el.chart.getModel().getSeriesByIndex(0).getData().count(), first: data[0][0], windowStart: el.range.start };
+  }, index);
+  expect(r.first).toBeLessThan(r.windowStart);
+  expect(r.drawn).toBe(r.points);
+});

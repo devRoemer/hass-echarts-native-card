@@ -401,6 +401,9 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
       delete z.end;
       z.startValue = ctx.range.start;
       z.endValue = ctx.range.end;
+      // ECharts' default (filter) drops the points outside the window, so a line of a sensor that reports rarely
+      // would only start at its first point inside the window. The data around the window stays drawn instead.
+      fillPath(z, "filterMode", "none");
     }
     fillPath(user, "toolbox", { right: 8, top: 0, feature: { dataZoom: { yAxisIndex: "none" }, restore: {}, saveAsImage: {} } });
   }

@@ -395,8 +395,12 @@ describe("zoom", () => {
   it("keeps the window of x-axis zooms at the shown range and the axis at the extent", () => {
     const { options } = build(zoomable, { zoom: true, range: { start: 1000, end: 2000 }, extent: { start: 500, end: 2000 } });
     expect(options.dataZoom[0]).toMatchObject({ startValue: 1000, endValue: 2000 });
-    expect(options.dataZoom[1]).toEqual({ type: "slider", startValue: 1000, endValue: 2000 });
+    expect(options.dataZoom[1]).toEqual({ type: "slider", startValue: 1000, endValue: 2000, filterMode: "none" });
     expect(options.dataZoom[2]).toEqual({ type: "inside", yAxisIndex: 0 });
+    // Lines of sparse sensors run to the window edges; a user's filterMode stays.
+    expect(options.dataZoom[0].filterMode).toBe("none");
+    const own = build({ ...zoomable, dataZoom: [{ type: "inside", filterMode: "filter" }] }, { zoom: true, range: { start: 1000, end: 2000 } }).options;
+    expect(own.dataZoom[0].filterMode).toBe("filter");
     expect(options.xAxis).toMatchObject({ min: 500, max: 2000 });
   });
   it("adds a toolbox with zoom, reset and download unless set", () => {
