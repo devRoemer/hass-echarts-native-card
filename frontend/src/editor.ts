@@ -9,8 +9,7 @@ import type { HomeAssistant } from "./types";
 
 /** "Draw as" for one time series; area is a line with areaStyle. */
 const SERIES_KINDS = ["line", "area", "bar", "scatter"];
-/** Round charts: a pie, or a donut (a pie with an inner radius). */
-const ROUND_KINDS = ["pie", "donut"];
+/** A donut is a pie with an inner radius. */
 const DONUT_RADIUS = ["40%", "65%"];
 
 const typeName = (hass: HomeAssistant, type: string) => {
@@ -39,12 +38,12 @@ function kindOptions(hass: HomeAssistant, kinds: string[], current: string | und
   return values.map((value) => ({ value, label: typeName(hass, value) }));
 }
 
-/** Chart type (every series at once) and, when the title is plain text (not a live value), the title. */
-function chartSchema(hass: HomeAssistant, kinds: string[], current: string, withTitle: boolean) {
-  return [
-    ...(withTitle ? [{ name: "title", selector: { text: {} } }] : []),
-    { name: "chart_type", selector: { select: { mode: "dropdown", options: kindOptions(hass, kinds, current) } } },
-  ];
+/**
+ * The title when it is plain text (not a live value), and for a pie whether it is a donut. ECharts has no chart type
+ * of its own: each series has its type ("Draw as").
+ */
+function chartSchema(withTitle: boolean, round: boolean) {
+  return [...(withTitle ? [{ name: "title", selector: { text: {} } }] : []), ...(round ? [{ name: "donut", selector: { boolean: {} } }] : [])];
 }
 
 const MDI_DELETE = "M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z";
@@ -146,11 +145,16 @@ export class HassEChartsNativeCardEditor extends LitElement {
     return this.series[0]?.type === "pie";
   }
 
-  /** The chart type the dropdown shows: pie or donut, else how every series is drawn (or mixed). */
-  private get chartType(): string {
-    if (this.round) return Array.isArray(this.series[0].radius) ? "donut" : "pie";
+  /** How a new series is drawn: like the others when they are all drawn the same way, else as a line. */
+  private get commonKind(): string {
     const kinds = new Set(this.series.filter((s) => s && typeof s === "object").map(seriesKind));
-    return kinds.size === 0 ? "line" : kinds.size === 1 ? [...kinds][0] : "mixed";
+    const [kind] = kinds;
+    return kinds.size === 1 && SERIES_KINDS.includes(kind) ? kind : "line";
+  }
+
+  /** A pie with an inner radius. */
+  private get donut(): boolean {
+    return this.round && Array.isArray(this.series[0].radius);
   }
 
   /** echarts.title.text when it is plain text (or not set); undefined for a live value ({ha_entity}) or EVAL. */
@@ -159,21 +163,16 @@ export class HassEChartsNativeCardEditor extends LitElement {
     return text === undefined ? "" : typeof text === "string" && !text.startsWith("EVAL:") ? text : undefined;
   }
 
-  /** Writes echarts.title.text and the type of every series. Empty parts go away. */
+  /** Writes echarts.title.text and, for a pie, its radius (donut or not). Empty parts go away. */
   private chartChanged(ev: CustomEvent): void {
     ev.stopPropagation();
     const value = ev.detail.value ?? {};
     const options = { ...(this._config.echarts ?? {}) };
-    const type = value.chart_type as string | undefined;
-    if (type && type !== this.chartType && type !== "mixed") {
-      if (this.round) {
-        const pie = { ...this.series[0] };
-        if (type === "donut") pie.radius = DONUT_RADIUS;
-        else delete pie.radius;
-        options.series = [pie, ...this.series.slice(1)];
-      } else if (SERIES_KINDS.includes(type)) {
-        options.series = this.series.map((s) => (s && typeof s === "object" ? withKind(s, type) : s));
-      }
+    if (this.round && value.donut !== undefined && !!value.donut !== this.donut) {
+      const pie = { ...this.series[0] };
+      if (value.donut) pie.radius = DONUT_RADIUS;
+      else delete pie.radius;
+      options.series = [pie, ...this.series.slice(1)];
     }
     if (this.titleText !== undefined && (value.title ?? "") !== this.titleText) {
       const { text: _old, ...title } = options.title ?? {};
@@ -212,6 +211,8 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   protected override render() {
     if (!this.hass || !this._config) return nothing;
+    // Hidden when there is nothing to edit there (a live title, no pie).
+    const chart = chartSchema(this.titleText !== undefined, this.round);
     return html`
       <ha-form
         .hass=${this.hass}
@@ -222,11 +223,12 @@ export class HassEChartsNativeCardEditor extends LitElement {
         @value-changed=${this.formChanged}
       ></ha-form>
       <ha-form
-        class="chart-type"
+        class="chart"
+        ?hidden=${!chart.length}
         .hass=${this.hass}
-        .data=${{ chart_type: this.chartType, title: this.titleText ?? "" }}
-        .schema=${chartSchema(this.hass, this.round ? ROUND_KINDS : SERIES_KINDS, this.chartType, this.titleText !== undefined)}
-        .computeLabel=${(s: { name: string }) => localize(this.hass, s.name === "title" ? "editor.title" : "chart.type")}
+        .data=${{ title: this.titleText ?? "", donut: this.donut }}
+        .schema=${chart}
+        .computeLabel=${(s: { name: string }) => localize(this.hass, s.name === "title" ? "editor.title" : "editor.donut")}
         @value-changed=${this.chartChanged}
       ></ha-form>
       <div class="series">
@@ -319,7 +321,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
       return;
     }
     // Drawn like the others when they are all drawn the same way.
-    const kind = SERIES_KINDS.includes(this.chartType) ? this.chartType : "line";
+    const kind = this.commonKind;
     this.setRows([...this.series, withKind({ data: ref }, kind)]);
   }
 
@@ -376,7 +378,10 @@ export class HassEChartsNativeCardEditor extends LitElement {
   }
 
   static override styles = css`
-    .chart-type {
+    .chart[hidden] {
+      display: none;
+    }
+    .chart {
       display: block;
       margin-top: 16px;
     }

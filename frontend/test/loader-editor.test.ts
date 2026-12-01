@@ -203,51 +203,57 @@ describe("editor", () => {
     expect(localize(undefined, "series.no_ref", { n: 3 })).toBe("Series 3: no ha_entity – edit it in YAML below.");
   });
 
-  it("switches every series between line, area, bars and points, or a pie between pie and donut", async () => {
+  it("has no chart type of its own: each series has its type, a pie a donut switch", async () => {
     const { el, events } = await editor({ type: "x", echarts: { series: [{ smooth: true, data: { ha_entity: "sensor.a" } }, { type: "bar", data: { ha_entity: "sensor.b" } }] } });
-    const form = el.shadowRoot.querySelector("ha-form.chart-type");
-    expect(form.data).toEqual({ chart_type: "mixed", title: "" });
-    expect(form.schema[1].selector.select.options.map((o: any) => o.value)).toEqual(["line", "area", "bar", "scatter", "mixed"]);
-    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { chart_type: "area" } } }));
-    expect(events.at(-1).echarts.series).toEqual([
-      { type: "line", areaStyle: {}, smooth: true, data: { ha_entity: "sensor.a" } },
-      { type: "line", areaStyle: {}, data: { ha_entity: "sensor.b" } },
-    ]);
-    el.setConfig(events.at(-1));
-    expect(el.chartType).toBe("area");
-    const n = events.length;
-    el.chartChanged(new CustomEvent("value-changed", { detail: { value: { chart_type: "mixed" } } }));
-    el.chartChanged(new CustomEvent("value-changed", { detail: { value: {} } }));
-    expect(events).toHaveLength(n);
+    const form = el.shadowRoot.querySelector("ha-form.chart");
+    expect(form.schema.map((f: any) => f.name)).toEqual(["title"]);
+    expect(form.data).toEqual({ title: "", donut: false });
+    // Mixed series: a new one is a line; all drawn alike: a new one is drawn like them.
+    el.addRow("sensor.c");
+    expect(events.at(-1).echarts.series[2]).toEqual({ type: "line", data: { ha_entity: "sensor.c" } });
+    const areas = await editor({ type: "x", echarts: { series: [{ type: "line", areaStyle: {}, data: { ha_entity: "sensor.a" } }] } });
+    areas.el.addRow("sensor.b");
+    expect(areas.events.at(-1).echarts.series[1]).toEqual({ type: "line", areaStyle: {}, data: { ha_entity: "sensor.b" } });
+    const odd = await editor({ type: "x", echarts: { series: [{ type: "heatmap", data: { ha_entity: "sensor.a", group: { every: "1h", func: "avg" }, pivot: "day" } }] } });
+    odd.el.addRow("sensor.b");
+    expect(odd.events.at(-1).echarts.series[1]).toEqual({ type: "line", data: { ha_entity: "sensor.b" } });
+
     const round = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [{ ha_entity: "sensor.a" }] }] } });
-    const roundForm = round.el.shadowRoot.querySelector("ha-form.chart-type");
-    expect(roundForm.schema[1].selector.select.options.map((o: any) => o.value)).toEqual(["pie", "donut"]);
-    round.el.chartChanged(new CustomEvent("value-changed", { detail: { value: { chart_type: "donut" } } }));
+    const roundForm = round.el.shadowRoot.querySelector("ha-form.chart");
+    expect(roundForm.schema).toEqual([{ name: "title", selector: { text: {} } }, { name: "donut", selector: { boolean: {} } }]);
+    expect(roundForm.computeLabel({ name: "donut" })).toBe("Ring (donut)");
+    roundForm.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { title: "", donut: true } } }));
     expect(round.events.at(-1).echarts.series[0].radius).toEqual(["40%", "65%"]);
     round.el.setConfig(round.events.at(-1));
-    round.el.chartChanged(new CustomEvent("value-changed", { detail: { value: { chart_type: "pie" } } }));
+    await round.el.updateComplete;
+    expect(round.el.shadowRoot.querySelector("ha-form.chart").data.donut).toBe(true);
+    const n = round.events.length;
+    round.el.chartChanged(new CustomEvent("value-changed", { detail: { value: { title: "", donut: true } } }));
+    expect(round.events).toHaveLength(n);
+    round.el.chartChanged(new CustomEvent("value-changed", { detail: { value: { title: "", donut: false } } }));
     expect(round.events.at(-1).echarts.series[0].radius).toBeUndefined();
-    const heat = await editor({ type: "x", echarts: { series: [{ type: "heatmap" }] } });
-    expect(heat.el.shadowRoot.querySelector("ha-form.chart-type").schema[1].selector.select.options.at(-1)).toEqual({ value: "heatmap", label: "Heatmap" });
-    const empty = await editor({ type: "x", echarts: {} });
-    expect(empty.el.chartType).toBe("line");
   });
 
   it("edits the title as plain text, leaves live titles to YAML", async () => {
     const { el, events } = await editor({ type: "x", echarts: { title: { text: "Alt", left: "center" } } });
-    const form = el.shadowRoot.querySelector("ha-form.chart-type");
+    const form = el.shadowRoot.querySelector("ha-form.chart");
     expect(form.data.title).toBe("Alt");
-    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { chart_type: "line", title: "Neu" } } }));
+    expect(form.computeLabel({ name: "title" })).toBe("Title");
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { title: "Neu" } } }));
     expect(events.at(-1).echarts.title).toEqual({ text: "Neu", left: "center" });
     el.setConfig({ type: "x", echarts: { title: { text: "Alt" } } });
-    el.chartChanged(new CustomEvent("value-changed", { detail: { value: { chart_type: "line", title: "" } } }));
+    el.chartChanged(new CustomEvent("value-changed", { detail: { value: { title: "" } } }));
     expect(events.at(-1).echarts.title).toBeUndefined();
     const n = events.length;
-    el.chartChanged(new CustomEvent("value-changed", { detail: { value: { chart_type: "line", title: "" } } }));
+    el.chartChanged(new CustomEvent("value-changed", { detail: { value: { title: "" } } }));
     expect(events).toHaveLength(n);
+    // A live title stays YAML; with nothing else to show there, the form is left out.
     const live = await editor({ type: "x", echarts: { title: { text: { ha_entity: "sensor.a" } } } });
     await live.el.updateComplete;
-    expect(live.el.shadowRoot.querySelector("ha-form.chart-type").schema.map((f: any) => f.name)).toEqual(["chart_type"]);
+    expect(live.el.shadowRoot.querySelector("ha-form.chart").hidden).toBe(true);
+    expect(live.el.shadowRoot.querySelector("ha-form.chart").schema).toEqual([]);
+    const livePie = await editor({ type: "x", echarts: { title: { text: { ha_entity: "sensor.a" } }, series: [{ type: "pie", data: [] }] } });
+    expect(livePie.el.shadowRoot.querySelector("ha-form.chart").schema.map((f: any) => f.name)).toEqual(["donut"]);
   });
 
   it("picks colors per series and per pie slice (itemStyle.color)", async () => {
