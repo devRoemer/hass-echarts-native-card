@@ -358,7 +358,7 @@ describe("theme", () => {
   it("takes colors from HA variables, for every axis", () => {
     const theme = echartsTheme(document.documentElement, false);
     expect(theme.textStyle.color).toBe("#666666");
-    expect(theme.title.textStyle.color).toBe("#111111");
+    expect(theme.title.textStyle).toEqual({ color: "#666666", fontSize: 16, fontWeight: 400 });
     expect(theme.tooltip).toMatchObject({ backgroundColor: "#fafafa", borderColor: "#dddddd" });
     for (const axis of ["timeAxis", "valueAxis", "categoryAxis", "logAxis"]) expect(theme[axis].splitLine.lineStyle.color).toBe("#dddddd");
     expect(theme.backgroundColor).toBe("transparent");

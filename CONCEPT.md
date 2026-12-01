@@ -109,7 +109,7 @@ Grouped points and statistics values sit in the middle of their bucket/period; t
 | `title[].top`, `title[].left` | `0`, `10` (ECharts 6 would put it 15 px down, 5 px from the edge) |
 | `tooltip.formatter`, `tooltip.padding` | axis tooltips of time series: header strip with the time, rows with name and bold value (escaped by the card) |
 | `grid` | small margins, room for title/legend/toolbox, labels contained |
-| theme | from the HA theme via an ECharts theme object (`setTheme` on change); `var(--x)` is resolved to real colors |
+| theme | from the HA theme via an ECharts theme object (`setTheme` on change); `var(--x)` is resolved to real colors; titles 16 px, regular, secondary text color like HA's card headers |
 | locale | month/day names from Intl and the toolbox texts in the HA language (`registerLocale`) |
 | `toolbox` | with `dataZoom`: zoom, reset, download |
 

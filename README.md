@@ -612,7 +612,7 @@ The card sets a few options so that charts look like Home Assistant out of the b
 | heatmaps (`pivot`) | the rows and columns as category axes, `visualMap` from the card background to the series color, numbers in the cells up to 12 columns, gaps in the card color |
 | `series[].renderItem`, `series[].encode` | a `custom` series with `func: range`: a band from minimum to maximum |
 | `dataZoom[].startValue`, `endValue`, `filterMode` and `toolbox` | with a `dataZoom` on the time axis: the window the card keeps, lines drawn through to the window edges (`none`), and zoom, reset and download buttons |
-| theme | text, axes, legend, tooltip and toolbox in the colors and font of your Home Assistant theme, also in dark mode |
+| theme | text, axes, legend, tooltip and toolbox in the colors and font of your Home Assistant theme, also in dark mode; titles like HA's card headers (16 px, regular, secondary text color) |
 | locale | month and day names and the toolbox texts in your HA language |
 
 `var(--some-color)` works in colors and is resolved to the theme value, e.g. `color: var(--primary-color)`.

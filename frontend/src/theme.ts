@@ -22,7 +22,8 @@ export function echartsTheme(el: Element, darkMode: boolean): Record<string, any
   return {
     backgroundColor: "transparent",
     textStyle: { fontFamily, color: secondary },
-    title: { textStyle: { color: text }, subtextStyle: { color: secondary } },
+    // Like the headers of HA's own cards: regular weight in the secondary text color, not ECharts' bold 18 px.
+    title: { textStyle: { color: secondary, fontSize: 16, fontWeight: 400 }, subtextStyle: { color: secondary } },
     // Small round markers like HA's own charts, instead of ECharts' 25 px line with a ring.
     legend: {
       icon: "circle",
