@@ -106,7 +106,8 @@ Grouped points and statistics values sit in the middle of their bucket/period; t
 | `yAxis[].scale` | `true`, except under bars |
 | `series[].name`, item names | entity names (`hass.formatEntityName`), with area and device when two would be the same |
 | `legend` | bottom, scroll, for more than one series or item; round 10 px markers via the theme |
-| `title[].top` | `0` (ECharts 6 would put it 15 px down) |
+| `title[].top`, `title[].left` | `0`, `10` (ECharts 6 would put it 15 px down, 5 px from the edge) |
+| `tooltip.formatter`, `tooltip.padding` | axis tooltips of time series: header strip with the time, rows with name and bold value (escaped by the card) |
 | `grid` | small margins, room for title/legend/toolbox, labels contained |
 | theme | from the HA theme via an ECharts theme object (`setTheme` on change); `var(--x)` is resolved to real colors |
 | locale | month/day names from Intl and the toolbox texts in the HA language (`registerLocale`) |

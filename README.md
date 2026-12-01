@@ -578,7 +578,7 @@ Use double quotes around the whole string and single quotes inside it. Inside, y
   open dashboard. Home Assistant only allows services that return a response here, such as `weather.get_forecasts`;
   a script that returns a response also runs its actions on every call, so use read-only services.
 - **Entity names, units and text states are shown as text** in tooltips and legends, even if they contain HTML:
-  ECharts escapes them. Your own tooltip `formatter` is different: ECharts writes what it returns as HTML, so escape
+  the card's tooltip and ECharts escape them. Your own tooltip `formatter` is different: ECharts writes what it returns as HTML, so escape
   entity text you put into it.
 - **The integration downloads ECharts only from the npm registry,** checks it against the registry's SHA-512
   checksum and serves it from Home Assistant. Browsers never load code from the internet for this card.
@@ -605,7 +605,8 @@ The card sets a few options so that charts look like Home Assistant out of the b
 | `yAxis[].scale` | `true` (the axis fits the data), except under bars |
 | `series[].name`, names of items | entity names as HA's own cards show them, device and entity name (with the area in front when two would be the same) |
 | `legend` | below the chart, scrollable, when there is more than one series or slice; small round markers (theme) |
-| `title[].top` | `0`: the title sits right below the card's edge |
+| `title[].top`, `title[].left` | `0` and `10`: the title sits at the top left, like Apex |
+| `tooltip.formatter`, `tooltip.padding` | time series: the time in a header strip, a row per series with the value in bold, like Apex (names and values escaped) |
 | `grid` | small margins, room for a title, the legend and the toolbox; labels inside the card |
 | `series[].center`, `series[].radius` | pies with a legend: room for it below |
 | heatmaps (`pivot`) | the rows and columns as category axes, `visualMap` from the card background to the series color, numbers in the cells up to 12 columns, gaps in the card color |

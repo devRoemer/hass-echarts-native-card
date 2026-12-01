@@ -29,6 +29,8 @@ export function echartsTheme(el: Element, darkMode: boolean): Record<string, any
       itemWidth: 10,
       itemHeight: 10,
       itemGap: 12,
+      // Some room to the card's edges, like Apex.
+      padding: [5, 20],
       textStyle: { color: text },
       pageTextStyle: { color: secondary },
       pageIconColor: secondary,

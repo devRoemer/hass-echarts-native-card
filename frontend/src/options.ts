@@ -314,7 +314,11 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
   // Like HA's own charts: values appear directly, no draw-in animation.
   fillPath(user, "animation", false);
   // ECharts 6 puts a title 15 px below the top; in a card it sits right below the card's edge, like HA's own titles.
-  for (const t of asArray(user.title).filter(isObject)) if (t.bottom === undefined) fillPath(t, "top", 0);
+  for (const t of asArray(user.title).filter(isObject)) {
+    if (t.bottom === undefined) fillPath(t, "top", 0);
+    // Like Apex: 15 px from the card's left edge (ECharts adds its 5 px padding).
+    if (t.right === undefined) fillPath(t, "left", 10);
+  }
   fillPath(user, "tooltip.trigger", hasTimeSeries ? "axis" : "item");
 
   // Values in tooltips: number format, precision and unit of the series' entity (of the item's for pie slices).
@@ -395,6 +399,14 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
     }
   }
 
+  if (hasTimeSeries && user.tooltip?.trigger === "axis" && user.tooltip.formatter === undefined) {
+    // Like Apex: the time in a header strip, then each series with its name and its value in bold.
+    const x = asArray(user.xAxis).filter(isObject)[0];
+    const header = x?.axisPointer?.label?.formatter;
+    fillPath(user, "tooltip.padding", 0);
+    user.tooltip.formatter = (params: unknown) => axisTooltip(params, series, header);
+  }
+
   if (toolbox) {
     // The window is the card's: it moves with rolling spans and loads data while zooming (see BuildContext.extent).
     for (const z of asArray(user.dataZoom).filter(isObject)) {
@@ -411,6 +423,37 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
   }
 
   return resolveCssVars(user, ctx.el) as Record<string, any>;
+}
+
+/** Escapes text for the HTML of the card's own tooltip (entity names and units can contain anything). */
+export function escapeHtml(value: unknown): string {
+  return String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+/**
+ * The tooltip of time series, laid out like Apex's: the time in a header strip set off by its background and a
+ * divider, below it a row per series with the series marker, the name and the value in bold (formatted by the
+ * series' tooltip.valueFormatter). Series without a value at that time are left out.
+ */
+export function axisTooltip(params: unknown, series: unknown[], header?: unknown): string {
+  const list = (Array.isArray(params) ? params : [params]).filter(isObject);
+  if (!list.length) return "";
+  const time = list[0].axisValue;
+  const title = typeof header === "function" ? header({ value: time }) : (list[0].axisValueLabel ?? time);
+  const rows = list
+    .map((p) => {
+      const v = p.value;
+      const raw = Array.isArray(v) ? (v.length > 2 ? v.slice(1) : v[1]) : v;
+      if (raw === null || raw === undefined || raw === "-" || (Array.isArray(raw) && raw.every((x) => x === null || x === undefined))) return "";
+      const format = (series[p.seriesIndex] as any)?.tooltip?.valueFormatter;
+      const text = typeof format === "function" ? format(raw, p.dataIndex) : Array.isArray(raw) ? raw.join(" – ") : raw;
+      return `<div style="display:flex;align-items:center;gap:2px;margin-top:4px">${typeof p.marker === "string" ? p.marker : ""}<span>${escapeHtml(p.seriesName)}:</span>&nbsp;<b>${escapeHtml(text)}</b></div>`;
+    })
+    .join("");
+  return (
+    `<div style="padding:5px 10px;font-size:12px;background:color-mix(in srgb, var(--primary-text-color) 8%, transparent);border-bottom:1px solid var(--divider-color)">${escapeHtml(title)}</div>` +
+    `<div style="padding:2px 10px 7px;font-size:12px">${rows}</div>`
+  );
 }
 
 /** The time axis: the span (or the zoom extent), labels and the tooltip's time in the HA language and time zone. */

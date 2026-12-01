@@ -2,7 +2,7 @@
 // buildOptions: references resolved, "we only fill what is empty", user always wins.
 
 import { beforeAll, describe, expect, it } from "vitest";
-import { bandRenderItem, bucketLabels, buildOptions, dataUpdate, dayBucket, refAt, resolveSeries, type BuildContext } from "../src/options";
+import { axisTooltip, bandRenderItem, bucketLabels, buildOptions, dataUpdate, dayBucket, escapeHtml, refAt, resolveSeries, type BuildContext } from "../src/options";
 import { findRefs, type FoundRef } from "../src/refs";
 import { echartsLocale, formatNumber } from "../src/format";
 import { toolboxTexts } from "../src/localize";
@@ -61,7 +61,7 @@ describe("fills only what is empty", () => {
   it("defaults for time series", () => {
     const { options } = build(ts, { range: { start: 1000, end: 2000 } });
     expect(options.animation).toBe(false);
-    expect(options.tooltip).toEqual({ trigger: "axis" });
+    expect(options.tooltip).toMatchObject({ trigger: "axis", padding: 0 });
     expect(options.series[0]).toMatchObject({ type: "line", showSymbol: false, name: "Temp" });
     expect(options.xAxis).toMatchObject({ type: "time", min: 1000, max: 2000 });
     expect(options.yAxis).toMatchObject({ scale: true });
@@ -90,9 +90,10 @@ describe("fills only what is empty", () => {
     expect(options.yAxis[0].scale).toBeUndefined();
     expect(options.yAxis[1].scale).toBe(true);
   });
-  it("titles sit at the top of the card unless placed by the user", () => {
-    expect(build({ ...ts, title: { text: "T" } }).options.title.top).toBe(0);
-    expect(build({ ...ts, title: [{ text: "A" }, { text: "B", top: 20 }, { text: "C", bottom: 0 }] }).options.title.map((t: any) => t.top)).toEqual([0, 20, undefined]);
+  it("titles sit at the top left of the card unless placed by the user", () => {
+    expect(build({ ...ts, title: { text: "T" } }).options.title).toMatchObject({ top: 0, left: 10 });
+    const titles = build({ ...ts, title: [{ text: "A" }, { text: "B", top: 20, left: "center" }, { text: "C", bottom: 0, right: 0 }] }).options.title;
+    expect(titles.map((t: any) => [t.top, t.left])).toEqual([[0, 10], [20, "center"], [undefined, undefined]]);
   });
   it("charts without axes get none", () => {
     const { options } = build(pie("sensor.t", "sensor.h"));
@@ -252,6 +253,36 @@ describe("value formatting", () => {
   });
 });
 
+describe("tooltip", () => {
+  it("lays time series out like Apex: time in a header, a row per series with the value in bold", () => {
+    const { options } = build({ series: [{ data: { ha_entity: "sensor.t" } }, { name: "<b>H</b>", data: { ha_entity: "sensor.h" } }] }, { range: { start: 0, end: 86_400_000 } });
+    const t = Date.parse("2026-11-28T12:00:00Z");
+    const html = options.tooltip.formatter([
+      { axisValue: t, seriesIndex: 0, seriesName: "Temp", value: [t, 21.46], marker: "<span class=m></span>" },
+      { axisValue: t, seriesIndex: 1, seriesName: "<b>H</b>", value: [t, 55] },
+      { axisValue: t, seriesIndex: 1, seriesName: "Missing", value: [t, null] },
+    ]);
+    expect(html).toContain("13:00");
+    expect(html).toContain("<span class=m></span><span>Temp:</span>&nbsp;<b>21,5 °C</b>");
+    // Names and values are text, even when they contain HTML.
+    expect(html).toContain("<span>&#60;b&#62;H&#60;/b&#62;:</span>&nbsp;<b>55 %</b>");
+    expect(html).not.toContain("Missing");
+    expect(html).toContain("border-bottom:1px solid var(--divider-color)");
+  });
+  it("keeps the user's formatter and leaves item tooltips (pies) to ECharts", () => {
+    const own = () => "x";
+    expect(build({ ...ts, tooltip: { formatter: own } }).options.tooltip.formatter).toBe(own);
+    expect(build({ ...ts, tooltip: { trigger: "item" } }).options.tooltip.formatter).toBeUndefined();
+    expect(build(pie("sensor.t")).options.tooltip.formatter).toBeUndefined();
+  });
+  it("shows shaped values and works without a header formatter", () => {
+    expect(axisTooltip([{ axisValue: 5, axisValueLabel: "five", seriesIndex: 0, seriesName: "R", value: [5, 1, 2] }], [{}])).toContain("<b>1 – 2</b>");
+    expect(axisTooltip([{ axisValue: 5, seriesIndex: 0, seriesName: "R", value: 3 }], [{}])).toContain(">5</div>");
+    expect(axisTooltip([], [])).toBe("");
+    expect(escapeHtml(`<a href="x">'&'</a>`)).toBe("&#60;a href=&#34;x&#34;&#62;&#39;&#38;&#39;&#60;/a&#62;");
+  });
+});
+
 describe("live references", () => {
   it("number and text positions", () => {
     const { options } = build({
@@ -304,7 +335,7 @@ describe("theme", () => {
     expect(theme.tooltip).toMatchObject({ backgroundColor: "#fafafa", borderColor: "#dddddd" });
     for (const axis of ["timeAxis", "valueAxis", "categoryAxis", "logAxis"]) expect(theme[axis].splitLine.lineStyle.color).toBe("#dddddd");
     expect(theme.backgroundColor).toBe("transparent");
-    expect(theme.legend).toMatchObject({ icon: "circle", itemWidth: 10, itemHeight: 10 });
+    expect(theme.legend).toMatchObject({ icon: "circle", itemWidth: 10, itemHeight: 10, padding: [5, 20] });
     expect(theme.radar.splitLine.lineStyle.color).toBe("#dddddd");
     expect(theme.gauge).toMatchObject({ axisLine: { lineStyle: { color: [[1, "#dddddd"]] } }, detail: { color: "#111111" } });
   });
