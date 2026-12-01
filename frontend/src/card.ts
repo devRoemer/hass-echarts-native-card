@@ -85,6 +85,8 @@ export class HassEChartsNativeCard extends LitElement {
   private resize?: ResizeObserver;
   private gesture?: GestureGuard;
   private loadWarning?: string;
+  /** The series as last sent to the chart (data updates merge into it), for the tooltip. */
+  private shownSeries?: unknown[];
 
   constructor() {
     super();
@@ -202,6 +204,14 @@ export class HassEChartsNativeCard extends LitElement {
       // ECharts handles clicks on the chart itself (with the series index); this catches the rest of the card.
       if (this.gesture?.consumeHold()) e.stopPropagation();
     }, true);
+    // ECharts keeps a tooltip opened by touch until the next touch; like Apex, it goes when the finger lifts.
+    const hideTip = () =>
+      window.setTimeout(() => {
+        this.chart?.dispatchAction({ type: "hideTip" });
+        this.chart?.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+      });
+    container.addEventListener("touchend", hideTip, { passive: true });
+    container.addEventListener("touchcancel", hideTip, { passive: true });
     this.observe();
   }
 
@@ -538,16 +548,22 @@ export class HassEChartsNativeCard extends LitElement {
         this.themeKey = themeKey;
         this.localeKey = locale;
         this.wireEvents(chart);
-        chart.setOption(buildOptions(ctx));
+        const built = buildOptions(ctx);
+        this.shownSeries = built.series;
+        chart.setOption(built);
       } else if (options || (data && this.refs.some((r) => r.ref.pivot))) {
         // Heatmaps: new data can bring a new row or column, which are the axes.
         if (themeKey !== this.themeKey) {
           this.chart.setTheme?.(theme);
           this.themeKey = themeKey;
         }
-        this.chart.setOption(buildOptions(ctx), { notMerge: true });
+        const built = buildOptions(ctx);
+        this.shownSeries = built.series;
+        this.chart.setOption(built, { notMerge: true });
       } else if (data) {
-        this.chart.setOption(dataUpdate(buildOptions(ctx)));
+        const built = buildOptions(ctx);
+        this.shownSeries = built.series;
+        this.chart.setOption(dataUpdate(built));
       }
       this._fatal = undefined;
     } catch (e: any) {
@@ -605,6 +621,11 @@ export class HassEChartsNativeCard extends LitElement {
       extent: range && pad ? { start: range.start - pad, end: Math.min(range.end + pad, Math.max(this.range!.end, range.end)) } : undefined,
       zoom: this.zoomable,
       transforms: this.transforms,
+      live: {
+        series: () => this.shownSeries,
+        color: (i) => this.chart?.getVisual?.({ seriesIndex: i }, "color"),
+        shown: (name) => this.chart?.getModel?.()?.getComponent?.("legend")?.isSelected?.(name) ?? true,
+      },
     };
   }
 

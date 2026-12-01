@@ -12,6 +12,16 @@ import { resolveCssVars } from "./theme";
 import { uses12Hour } from "./format";
 import type { HomeAssistant, SeriesPoint } from "./types";
 
+/** What the tooltip reads from the drawn chart. */
+export interface LiveChart {
+  /** The series with their current data. */
+  series(): unknown[] | undefined;
+  /** The color ECharts gave a series. */
+  color(seriesIndex: number): unknown;
+  /** Whether a series is shown (not switched off in the legend). */
+  shown(name: unknown): boolean;
+}
+
 export interface BuildContext {
   echarts: Record<string, any>;
   refs: FoundRef[];
@@ -29,6 +39,8 @@ export interface BuildContext {
   extent?: { start: number; end: number };
   /** The chart has a dataZoom over time: the card keeps its window (startValue/endValue) at `range`. */
   zoom?: boolean;
+  /** The chart as drawn now, for the tooltip (data updates merge new data into the chart after buildOptions). */
+  live?: LiveChart;
   transforms: Map<FoundRef, (x: unknown, t: number, hass: unknown) => unknown>;
 }
 
@@ -404,7 +416,8 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
     const x = asArray(user.xAxis).filter(isObject)[0];
     const header = x?.axisPointer?.label?.formatter;
     fillPath(user, "tooltip.padding", 0);
-    user.tooltip.formatter = (params: unknown) => axisTooltip(params, series, header);
+    const live = ctx.live;
+    user.tooltip.formatter = (params: unknown) => axisTooltip(params, live?.series() ?? series, header, live);
   }
 
   if (toolbox) {
@@ -430,29 +443,69 @@ export function escapeHtml(value: unknown): string {
   return String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
+/** Series types whose points are [t, y]: the tooltip finds their value at any time. */
+const POINT_TYPES = ["line", "bar", "scatter", "effectScatter", "pictorialBar"];
+
+/**
+ * The value of [t, y] points nearest to `time`; none before the first point or after the last one (by more than the
+ * distance to the next point).
+ */
+export function nearestValue(data: unknown, time: number): unknown {
+  if (!Array.isArray(data) || !data.length) return undefined;
+  const x = (k: number) => (Array.isArray(data[k]) ? Number(data[k][0]) : NaN);
+  let lo = 0;
+  let hi = data.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (x(mid) < time) lo = mid + 1;
+    else hi = mid;
+  }
+  const k = lo > 0 && Math.abs(x(lo - 1) - time) <= Math.abs(x(lo) - time) ? lo - 1 : lo;
+  const gap = data.length > 1 ? Math.abs(x(Math.min(k + 1, data.length - 1)) - x(Math.max(k - 1, 0))) : 0;
+  if (!(Math.abs(x(k) - time) <= gap)) return undefined;
+  return data[k][1];
+}
+
+const isEmpty = (raw: unknown) => raw === null || raw === undefined || raw === "-" || (Array.isArray(raw) && raw.every((x) => x === null || x === undefined));
+
 /**
  * The tooltip of time series, laid out like Apex's: the time in a header strip set off by its background and a
  * divider, below it a row per series with the series marker, the name and the value in bold (formatted by the
- * series' tooltip.valueFormatter). Series without a value at that time are left out.
+ * series' tooltip.valueFormatter). ECharts only reports series with a point at exactly the hovered time, which
+ * history with its own timestamps per entity rarely has; with the live chart, [t, y] series show their nearest
+ * value too, like Apex. Series without a value there are left out.
  */
-export function axisTooltip(params: unknown, series: unknown[], header?: unknown): string {
+export function axisTooltip(params: unknown, series: unknown[], header?: unknown, live?: LiveChart): string {
   const list = (Array.isArray(params) ? params : [params]).filter(isObject);
   if (!list.length) return "";
   const time = list[0].axisValue;
   const title = typeof header === "function" ? header({ value: time }) : (list[0].axisValueLabel ?? time);
-  const rows = list
-    .map((p) => {
+  const reported = new Map(list.map((p) => [p.seriesIndex, p]));
+  const row = (marker: string, name: unknown, text: unknown) =>
+    `<div style="display:flex;align-items:center;gap:2px;margin-top:4px">${marker}<span>${escapeHtml(name)}:</span>&nbsp;<b>${escapeHtml(text)}</b></div>`;
+  const rows: string[] = [];
+  const indices = live ? series.map((_, i) => i) : list.map((p) => p.seriesIndex as number);
+  for (const i of indices) {
+    const s = series[i] as Record<string, any> | undefined;
+    const p = reported.get(i);
+    let raw: unknown;
+    let marker = typeof p?.marker === "string" ? p.marker : "";
+    if (p) {
       const v = p.value;
-      const raw = Array.isArray(v) ? (v.length > 2 ? v.slice(1) : v[1]) : v;
-      if (raw === null || raw === undefined || raw === "-" || (Array.isArray(raw) && raw.every((x) => x === null || x === undefined))) return "";
-      const format = (series[p.seriesIndex] as any)?.tooltip?.valueFormatter;
-      const text = typeof format === "function" ? format(raw, p.dataIndex) : Array.isArray(raw) ? raw.join(" – ") : raw;
-      return `<div style="display:flex;align-items:center;gap:2px;margin-top:4px">${typeof p.marker === "string" ? p.marker : ""}<span>${escapeHtml(p.seriesName)}:</span>&nbsp;<b>${escapeHtml(text)}</b></div>`;
-    })
-    .join("");
+      raw = Array.isArray(v) ? (v.length > 2 ? v.slice(1) : v[1]) : v;
+    } else if (live && isObject(s) && POINT_TYPES.includes(seriesType(s)) && (s.xAxisIndex ?? 0) === 0 && s.tooltip?.show !== false && live.shown(s.name)) {
+      raw = nearestValue(s.data, Number(time));
+      const color = live.color(i);
+      if (typeof color === "string") marker = `<span style="display:inline-block;margin-right:4px;border-radius:10px;width:10px;height:10px;background-color:${escapeHtml(color)};"></span>`;
+    } else continue;
+    if (isEmpty(raw)) continue;
+    const format = s?.tooltip?.valueFormatter;
+    const text = typeof format === "function" ? format(raw, p?.dataIndex) : Array.isArray(raw) ? raw.join(" – ") : raw;
+    rows.push(row(marker, p?.seriesName ?? s?.name, text));
+  }
   return (
     `<div style="padding:5px 10px;font-size:12px;background:color-mix(in srgb, var(--primary-text-color) 8%, transparent);border-bottom:1px solid var(--divider-color)">${escapeHtml(title)}</div>` +
-    `<div style="padding:2px 10px 7px;font-size:12px">${rows}</div>`
+    `<div style="padding:2px 10px 7px;font-size:12px">${rows.join("")}</div>`
   );
 }
 

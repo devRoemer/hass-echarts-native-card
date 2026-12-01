@@ -682,6 +682,28 @@ test.describe("touch", () => {
     expect(await actions(page)).toEqual(["tap"]);
   });
 
+  test("the tooltip opened by a touch goes when the finger lifts", async ({ page }) => {
+    await openHarness(page);
+    const { index } = await mount(page, line("sensor.temp_living"), { width: 360 });
+    await settle(page, index);
+    const tip = () =>
+      page.evaluate((i) => {
+        const el = (window as any).__mounted[i].el;
+        const div = [...el.shadowRoot.querySelectorAll("#chart div")].find((d: HTMLElement) => d.style.zIndex === "9999999") as HTMLElement | undefined;
+        return !!div && div.style.display !== "none" && div.style.visibility !== "hidden" && div.style.opacity !== "0";
+      }, index);
+    const plot = await plotBox(page, index);
+    const cdp = await page.context().newCDPSession(page);
+    const at = { x: plot.x + plot.width / 2, y: plot.y + plot.height / 2 };
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: at.x + 30, y: at.y }] });
+    await page.clock.runFor(200);
+    expect(await tip()).toBe(true);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.clock.runFor(200);
+    expect(await tip()).toBe(false);
+  });
+
   test("a long press fires only the hold action", async ({ page }) => {
     await openHarness(page);
     const { index } = await mount(page, { hold_action: { action: "navigate", navigation_path: "/x" }, ...line("sensor.temp_living") }, { width: 360 });

@@ -2,7 +2,7 @@
 // buildOptions: references resolved, "we only fill what is empty", user always wins.
 
 import { beforeAll, describe, expect, it } from "vitest";
-import { axisTooltip, bandRenderItem, bucketLabels, buildOptions, dataUpdate, dayBucket, escapeHtml, refAt, resolveSeries, type BuildContext } from "../src/options";
+import { axisTooltip, bandRenderItem, bucketLabels, buildOptions, dataUpdate, dayBucket, escapeHtml, nearestValue, refAt, resolveSeries, type BuildContext } from "../src/options";
 import { findRefs, type FoundRef } from "../src/refs";
 import { echartsLocale, formatNumber } from "../src/format";
 import { toolboxTexts } from "../src/localize";
@@ -260,7 +260,7 @@ describe("tooltip", () => {
     const html = options.tooltip.formatter([
       { axisValue: t, seriesIndex: 0, seriesName: "Temp", value: [t, 21.46], marker: "<span class=m></span>" },
       { axisValue: t, seriesIndex: 1, seriesName: "<b>H</b>", value: [t, 55] },
-      { axisValue: t, seriesIndex: 1, seriesName: "Missing", value: [t, null] },
+      { axisValue: t, seriesIndex: 2, seriesName: "Missing", value: [t, null] },
     ]);
     expect(html).toContain("13:00");
     expect(html).toContain("<span class=m></span><span>Temp:</span>&nbsp;<b>21,5 °C</b>");
@@ -268,6 +268,33 @@ describe("tooltip", () => {
     expect(html).toContain("<span>&#60;b&#62;H&#60;/b&#62;:</span>&nbsp;<b>55 %</b>");
     expect(html).not.toContain("Missing");
     expect(html).toContain("border-bottom:1px solid var(--divider-color)");
+  });
+  it("lists every series with its nearest value, also those ECharts did not report (own timestamps per entity)", () => {
+    const H = 3_600_000;
+    const series = [
+      { name: "A", type: "line", data: [[0, 1], [2 * H, 2], [4 * H, 3]] },
+      { name: "B", type: "bar", data: [[H, 10], [3 * H, 30]], tooltip: { valueFormatter: (v: number) => `${v} W` } },
+      { name: "Off", type: "line", data: [[0, 5]] },
+      { name: "Late", type: "line", data: [[10 * H, 1], [11 * H, 2]] },
+      { name: "Box", type: "boxplot", data: [[0, 1, 2, 3, 4, 5]] },
+    ];
+    const live = { series: () => series, color: (i: number) => (i === 1 ? "#00ff00" : undefined), shown: (name: unknown) => name !== "Off" };
+    const html = axisTooltip([{ axisValue: 2 * H, axisValueLabel: "t", seriesIndex: 0, seriesName: "A", value: [2 * H, 2], marker: "<i></i>" }], series, undefined, live);
+    expect(html).toContain("<i></i><span>A:</span>&nbsp;<b>2</b>");
+    // B's nearest point is at 1 h or 3 h (both 1 h away): the earlier one; its own color as the marker.
+    expect(html).toContain('background-color:#00ff00;"></span><span>B:</span>&nbsp;<b>10 W</b>');
+    // Hidden in the legend, no data near the time, or not [t, y] points: left out.
+    expect(html).not.toContain("Off");
+    expect(html).not.toContain("Late");
+    expect(html).not.toContain("Box");
+  });
+  it("finds the nearest point within the data", () => {
+    const data = [[0, "a"], [10, "b"], [20, "c"]];
+    expect([-5, 0, 4, 6, 20, 30, 45].map((t) => nearestValue(data, t))).toEqual(["a", "a", "a", "b", "c", "c", undefined]);
+    expect(nearestValue([[5, 1]], 5)).toBe(1);
+    expect(nearestValue([[5, 1]], 6)).toBeUndefined();
+    expect(nearestValue([], 1)).toBeUndefined();
+    expect(nearestValue(undefined, 1)).toBeUndefined();
   });
   it("keeps the user's formatter and leaves item tooltips (pies) to ECharts", () => {
     const own = () => "x";
