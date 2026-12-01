@@ -313,6 +313,8 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
 
   // Like HA's own charts: values appear directly, no draw-in animation.
   fillPath(user, "animation", false);
+  // ECharts 6 puts a title 15 px below the top; in a card it sits right below the card's edge, like HA's own titles.
+  for (const t of asArray(user.title).filter(isObject)) if (t.bottom === undefined) fillPath(t, "top", 0);
   fillPath(user, "tooltip.trigger", hasTimeSeries ? "axis" : "item");
 
   // Values in tooltips: number format, precision and unit of the series' entity (of the item's for pie slices).

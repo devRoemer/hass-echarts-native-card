@@ -604,7 +604,8 @@ The card sets a few options so that charts look like Home Assistant out of the b
 | `yAxis[].axisLabel.formatter`, `series[].tooltip.valueFormatter` | Home Assistant number format with the entity's precision and unit (per `yAxisIndex`) |
 | `yAxis[].scale` | `true` (the axis fits the data), except under bars |
 | `series[].name`, names of items | entity names as HA's own cards show them, device and entity name (with the area in front when two would be the same) |
-| `legend` | below the chart, scrollable, when there is more than one series or slice |
+| `legend` | below the chart, scrollable, when there is more than one series or slice; small round markers (theme) |
+| `title[].top` | `0`: the title sits right below the card's edge |
 | `grid` | small margins, room for a title, the legend and the toolbox; labels inside the card |
 | `series[].center`, `series[].radius` | pies with a legend: room for it below |
 | heatmaps (`pivot`) | the rows and columns as category axes, `visualMap` from the card background to the series color, numbers in the cells up to 12 columns, gaps in the card color |

@@ -23,7 +23,17 @@ export function echartsTheme(el: Element, darkMode: boolean): Record<string, any
     backgroundColor: "transparent",
     textStyle: { fontFamily, color: secondary },
     title: { textStyle: { color: text }, subtextStyle: { color: secondary } },
-    legend: { textStyle: { color: text }, pageTextStyle: { color: secondary }, pageIconColor: secondary, pageIconInactiveColor: divider },
+    // Small round markers like HA's own charts, instead of ECharts' 25 px line with a ring.
+    legend: {
+      icon: "circle",
+      itemWidth: 10,
+      itemHeight: 10,
+      itemGap: 12,
+      textStyle: { color: text },
+      pageTextStyle: { color: secondary },
+      pageIconColor: secondary,
+      pageIconInactiveColor: divider,
+    },
     tooltip: { backgroundColor: card, borderColor: divider, textStyle: { color: text } },
     toolbox: { iconStyle: { borderColor: secondary }, emphasis: { iconStyle: { borderColor: text } } },
     dataZoom: { textStyle: { color: secondary }, borderColor: divider },

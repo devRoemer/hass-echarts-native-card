@@ -90,6 +90,10 @@ describe("fills only what is empty", () => {
     expect(options.yAxis[0].scale).toBeUndefined();
     expect(options.yAxis[1].scale).toBe(true);
   });
+  it("titles sit at the top of the card unless placed by the user", () => {
+    expect(build({ ...ts, title: { text: "T" } }).options.title.top).toBe(0);
+    expect(build({ ...ts, title: [{ text: "A" }, { text: "B", top: 20 }, { text: "C", bottom: 0 }] }).options.title.map((t: any) => t.top)).toEqual([0, 20, undefined]);
+  });
   it("charts without axes get none", () => {
     const { options } = build(pie("sensor.t", "sensor.h"));
     expect(options.xAxis).toBeUndefined();
@@ -300,6 +304,7 @@ describe("theme", () => {
     expect(theme.tooltip).toMatchObject({ backgroundColor: "#fafafa", borderColor: "#dddddd" });
     for (const axis of ["timeAxis", "valueAxis", "categoryAxis", "logAxis"]) expect(theme[axis].splitLine.lineStyle.color).toBe("#dddddd");
     expect(theme.backgroundColor).toBe("transparent");
+    expect(theme.legend).toMatchObject({ icon: "circle", itemWidth: 10, itemHeight: 10 });
     expect(theme.radar.splitLine.lineStyle.color).toBe("#dddddd");
     expect(theme.gauge).toMatchObject({ axisLine: { lineStyle: { color: [[1, "#dddddd"]] } }, detail: { color: "#111111" } });
   });
