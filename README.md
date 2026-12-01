@@ -43,6 +43,8 @@ Everything about the look of a chart comes from the ECharts docs. From this card
 3. Add the card to a dashboard (*ECharts Native Card* in the card picker) and reload the browser once.
 
 New ECharts releases show up under **Settings → Updates**. To switch to an older version, open the integration's options.
+The card needs ECharts 6 or newer, so older versions are not offered. After a switch, the file of the previous version
+stays until Home Assistant restarts, so dashboards that are already open keep working until they are reloaded.
 
 ECharts is licensed under [Apache 2.0](https://github.com/apache/echarts/blob/master/LICENSE).
 

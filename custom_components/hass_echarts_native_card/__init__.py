@@ -71,8 +71,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: EChartsConfigEntry) -> b
     await _async_register_static_paths(hass, installer)
     url = card_module_url(version, await hass.async_add_executor_job(_card_build_hash))
     add_extra_js_url(hass, url)
-    # From here on new pages load this version; the files of earlier ones are no longer needed.
-    await installer.async_remove_other_versions(version)
+    # From here on new pages load this version. Pages opened before a version switch still load the earlier one until
+    # they are reloaded, so other versions are only removed with the first setup after Home Assistant started.
+    data = hass.data.setdefault(DOMAIN, {})
+    if not data.get("old_versions_removed"):
+        await installer.async_remove_other_versions(version)
+        data["old_versions_removed"] = True
 
     coordinator = RegistryCoordinator(hass, entry)
     entry.runtime_data = RuntimeData(installer=installer, coordinator=coordinator, card_url=url)

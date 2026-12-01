@@ -35,7 +35,7 @@ const xWindow = (page: Page, index: number) =>
     const [min, max] = el.chart.getModel().getComponent("xAxis", 0).axis.scale.getExtent();
     const x = el.chart.getOption().xAxis[0];
     const data = el.chart.getOption().series[0].data as [number, number][];
-    return { min, max, extentMin: x.min, extentMax: x.max, points: data.length, first: data[0][0], last: data[data.length - 1][0], spanStart: el.range.start, zoomed: !!el.view };
+    return { min, max, extentMin: x.min, extentMax: x.max, points: data.length, first: data[0][0], last: data[data.length - 1][0], spanStart: el.range.start, zoomed: !!el.zoom.view };
   }, index);
 
 /** The plot area in page coordinates. */
@@ -87,6 +87,25 @@ test("hass updates for unrelated entities do not re-render options", async ({ pa
   expect((await calls(page, index)).options).toBe(0);
 });
 
+test("hass updates that change nothing the card shows skip its live values and names", async ({ page }) => {
+  await openHarness(page);
+  // sensor.power changes every 10 s, sensor.temp_living every 2 minutes.
+  const { index } = await mount(page, { echarts: { title: { text: { ha_entity: "sensor.temp_living" } }, series: [{ data: { ha_entity: "sensor.temp_living" } }] } });
+  await settle(page, index);
+  await page.evaluate((i) => {
+    const el = (window as any).__mounted[i].el;
+    const orig = el.computeLiveSignature.bind(el);
+    el.__signatures = 0;
+    el.computeLiveSignature = () => (el.__signatures++, orig());
+  }, index);
+  const s0 = await stats(page);
+  await page.clock.runFor(60_000);
+  const s1 = await stats(page);
+  const signatures = await page.evaluate((i) => (window as any).__mounted[i].el.__signatures, index);
+  expect(s1.hassUpdates - s0.hassUpdates).toBeGreaterThan(3);
+  expect(signatures).toBeLessThanOrEqual(1);
+});
+
 test("a changed live value updates the options", async ({ page }) => {
   await openHarness(page);
   const { index } = await mount(page, { echarts: { title: { text: { ha_entity: "sensor.power" } }, series: [{ data: { ha_entity: "sensor.temp_living" } }] } });
@@ -102,7 +121,7 @@ test("a changed live value updates the options", async ({ page }) => {
 test("legend selection survives a full options update", async ({ page }) => {
   await openHarness(page);
   const { index } = await mount(page, {
-    echarts: { title: { text: { ha_entity: "sensor.power" } }, series: [{ data: { ha_entity: "sensor.temp_living" } }, { data: { ha_entity: "sensor.temp_outside" } }] },
+    echarts: { title: { text: { ha_entity: "sensor.power" } }, series: [{ data: { ha_entity: "sensor.temp_living" } }, { data: { ha_entity: "sensor.temp_outdoor" } }] },
   });
   await settle(page, index);
   const name = (await inspect(page, index)).legend[0];

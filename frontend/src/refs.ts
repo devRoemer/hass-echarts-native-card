@@ -75,6 +75,9 @@ export function findRefs(echarts: Record<string, any>, defaults: Partial<DataRef
   return found;
 }
 
+/** A time series on the x-axis (not a heatmap pivot, whose columns are categories). */
+export const isTimeSeries = (r: FoundRef): boolean => r.kind === "series" && !r.ref.pivot;
+
 /** Series types whose data points are not [t, y], and the group func that produces their shape. */
 const SHAPE_FOR_TYPE: Record<string, string> = { custom: "range", candlestick: "ohlc", boxplot: "box" };
 const TYPES_FOR_SHAPE: Record<string, string> = { range: "custom", ohlc: "candlestick", box: "boxplot" };

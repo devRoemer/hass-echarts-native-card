@@ -330,13 +330,18 @@ export class MockHass {
       precisions[id] = r.precision;
     }
     const language = o.language ?? "en";
+    // Like HA: a new hass object, but the objects that did not change stay the same (states of entities without a
+    // new state, theme, locale, registry).
+    const prev = this.hass as HomeAssistant | undefined;
+    const keep = <T>(old: T | undefined, value: T): T => (old !== undefined && JSON.stringify(old) === JSON.stringify(value) ? old : value);
+    for (const id of Object.keys(states)) states[id] = keep(prev?.states[id], states[id]);
     this.hass = {
       states,
-      entities,
+      entities: keep(prev?.entities, entities),
       config: { time_zone: o.serverTimeZone ?? "Europe/Berlin" },
-      locale: { language, time_zone: o.timeZoneMode ?? "local", number_format: "language" },
+      locale: keep(prev?.locale, { language, time_zone: o.timeZoneMode ?? "local", number_format: "language" }),
       language,
-      themes: { darkMode: !!o.darkMode, theme: "default" },
+      themes: keep(prev?.themes, { darkMode: !!o.darkMode, theme: "default" }),
       formatEntityState(s: HassEntity) {
         const n = Number(s.state);
         if (!Number.isFinite(n)) return s.state;

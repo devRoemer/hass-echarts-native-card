@@ -183,7 +183,21 @@ async def test_options_flow_switches_version(hass: HomeAssistant, registry, bund
     await hass.async_block_till_done()
     assert entry.data == {CONF_ECHARTS_VERSION: "6.0.0"}
     assert_card_urls(frontend.js_urls, "6.0.0")
-    # Each version has its own file; the one no card URL points to any more is gone.
+    # Each version has its own file. Pages opened before the switch may still load 6.1.0 until they are reloaded.
+    assert sorted(await _stored(hass)) == ["echarts-6.0.0.js", "echarts-6.1.0.js"]
+
+
+async def test_setup_after_start_removes_other_versions(hass: HomeAssistant, registry, bundle_download, frontend) -> None:
+    """Files of versions switched away from in an earlier run of Home Assistant go with the first setup."""
+    folder = Path(hass.config.path("hass_echarts_native_card"))
+
+    def write_old() -> None:
+        folder.mkdir(parents=True)
+        (folder / "echarts-6.1.0.js").write_bytes(b"/* old */")
+        (folder / ".echarts-6.1.0.js.abc.tmp").write_bytes(b"")
+
+    await hass.async_add_executor_job(write_old)
+    await _setup(hass, "6.0.0")
     assert list(await _stored(hass)) == ["echarts-6.0.0.js"]
 
 
