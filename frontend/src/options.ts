@@ -435,7 +435,15 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
     fillPath(user, "toolbox", { right: 8, top: 0, feature: { dataZoom: { yAxisIndex: "none" }, restore: {}, saveAsImage: {} } });
   }
 
-  return resolveCssVars(user, ctx.el) as Record<string, any>;
+  // The points of time series are the card's own numbers, without var(): they are left out of the walk, which would
+  // otherwise copy every point on every render.
+  const points = series.map((s, i) => (isObject(s) && bySeries.has(i) ? s.data : undefined));
+  user.series = series.map((s, i) => (points[i] === undefined ? s : { ...(s as Record<string, any>), data: undefined }));
+  const out = resolveCssVars(user, ctx.el) as Record<string, any>;
+  points.forEach((data, i) => {
+    if (data !== undefined) out.series[i].data = data;
+  });
+  return out;
 }
 
 /** Escapes text for the HTML of the card's own tooltip (entity names and units can contain anything). */

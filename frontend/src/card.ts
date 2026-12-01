@@ -3,16 +3,16 @@ import { fireAction, GestureGuard } from "./actions";
 import { EChartsLoadError, loadECharts } from "./echarts-loader";
 import { localize, toolboxTexts } from "./localize";
 import { validateConfig, type CardConfig } from "./config";
-import { createSource, PastData, refFor, type DataSource } from "./data";
-import { combineSamples } from "./pipeline/combine";
+import { createSource, type DataSource } from "./data";
 import { compileEChartsEvals, compileEval, compileServiceData, type EvalScope } from "./eval";
 import { echartsLocale } from "./format";
 import { buildOptions, dataUpdate, entityName, liveNumber, liveText, refAt, type BuildContext } from "./options";
 import { processSeries } from "./pipeline/process";
-import { checkShapes, findRefs, formatPath, type FoundRef } from "./refs";
+import { checkShapes, findRefs, formatPath, isTimeSeries, type FoundRef } from "./refs";
 import { echartsTheme } from "./theme";
 import { effectiveTimeZone, nextSpanChange, parseDuration, resolveSpan, type Range } from "./time";
 import type { HomeAssistant, SeriesPoint } from "./types";
+import { ZoomWindow } from "./zoom";
 
 export const CARD_VERSION = "0.1.0";
 export const CARD_TAG = "hass-echarts-native-card";
@@ -22,13 +22,6 @@ const RENDER_THROTTLE = 1000;
 /** Data-only redraws wait at most this long, however little of the chart a new value changes. */
 const MAX_DATA_WAIT = 60_000;
 const FIRST_DATA_WAIT = 5000;
-/** Zoom and pan settle this long before data is loaded and redrawn (panning reports every move). */
-const ZOOM_SETTLE = 250;
-/**
- * With dataZoom, the x-axis and the data reach this much (of the window length) past both window edges: ECharts
- * zooms and pans only within the axis extent. Each settled zoom or pan loads and pads again.
- */
-const PAN_PADDING = 0.5;
 /** After a touch ends, the tooltip is hidden again after this long (past ECharts' tooltip throttle). */
 const TOUCH_TIP_SETTLE = 300;
 
@@ -60,13 +53,23 @@ export class HassEChartsNativeCard extends LitElement {
   private generation = 0;
   private sources = new Map<FoundRef, DataSource>();
   private range?: Range;
-  /** The zoomed or panned x window; undefined shows the span. */
-  private view?: Range;
-  /** Data before the span per reference, one loader per entity (several for combined references). */
-  private past = new Map<FoundRef, PastData[]>();
-  private zoomTimer?: number;
+  /** Zoom and pan: the window shown and the data before the span it needs. */
+  private zoom = new ZoomWindow({
+    hass: () => this._hass!,
+    range: () => this.range,
+    zoomable: () => this.zoomable,
+    sources: () => this.sources,
+    changed: (settled) => {
+      this.dirtyData = true;
+      // A settled zoom or pan redraws right away, without waiting for the render throttle.
+      if (settled) this.lastRender = 0;
+      this.scheduleRender(true);
+    },
+  });
   private liveSignature = "";
   private liveSeriesSignature = "";
+  /** What the last hass offered this card (see sameHassInputs). */
+  private hassInputs: unknown[] = [];
   private dirtyOptions = false;
   private dirtyData = false;
   /** The pending data change should show within RENDER_THROTTLE (first data, resize, zoom), not at the data pace. */
@@ -129,8 +132,8 @@ export class HassEChartsNativeCard extends LitElement {
     this.options = options;
     this.liveSignature = "";
     this.liveSeriesSignature = "";
-    this.view = undefined;
-    this.past.clear();
+    this.hassInputs = [];
+    this.zoom.reset();
     this.generation++;
     this.dirtyOptions = true;
     this.disposeChart();
@@ -142,6 +145,8 @@ export class HassEChartsNativeCard extends LitElement {
     const first = !this._hass;
     this._hass = hass;
     this.scope.hass = hass;
+    // HA hands over a new hass on every state change of any entity, but keeps the objects that did not change.
+    if (!first && this.sameHassInputs(hass)) return;
     const entities: Record<string, unknown> = {};
     for (const r of this.refs) for (const e of r.ref.entities) entities[e] = hass.states[e];
     this.scope.entities = entities;
@@ -163,6 +168,21 @@ export class HassEChartsNativeCard extends LitElement {
       this.dirtyData = true;
       this.scheduleRender(true);
     }
+  }
+
+  /**
+   * Whether nothing this card shows changed since the last hass: its entities' states, theme, language and the
+   * registries entity names come from. A transform of a live value may read any entity, so with one it always counts
+   * as changed.
+   */
+  private sameHassInputs(hass: HomeAssistant): boolean {
+    const h = hass as HomeAssistant & Record<string, unknown>;
+    const inputs: unknown[] = [h.themes, h.locale, h.language, h.formatEntityName, h.entities, h.devices, h.areas];
+    for (const r of this.refs) for (const e of r.ref.entities) inputs.push(hass.states[e]);
+    const previous = this.hassInputs;
+    this.hassInputs = inputs;
+    if (this.refs.some((r) => r.ref.transform && !hasSource(r))) return false;
+    return previous.length === inputs.length && inputs.every((v, i) => v === previous[i]);
   }
 
   get hass(): HomeAssistant | undefined {
@@ -288,9 +308,11 @@ export class HassEChartsNativeCard extends LitElement {
       const source = createSource(() => this._hass!, r.ref, this.range, live, () => {
         this.dirtyData = true;
         // First data and statistics (polled at most every 5 minutes) show at once; live history at the data pace.
-        const urgent = !shown || !source.stepData;
+        const first = !shown;
+        const urgent = first || !source.stepData;
         shown = source.loaded;
-        if (live || !this.chart) this.scheduleRender(urgent);
+        // Without live refresh only the data of a (re)start is drawn: it replaces what the chart showed before.
+        if (live || first || !this.chart) this.scheduleRender(urgent);
       }, this.maps.get(r), this.serviceData.get(r));
       this.sources.set(r, source);
       source.start();
@@ -304,9 +326,7 @@ export class HassEChartsNativeCard extends LitElement {
       const every = parseDuration(this.config.refresh);
       this.refreshTimer = window.setInterval(() => this.restartSources(), every);
     }
-    // A new span (fixed spans move on, refresh) ends the past data somewhere else.
-    this.past.clear();
-    this.loadPast();
+    this.zoom.restart();
     this.dirtyOptions = true;
     this.scheduleRender();
   }
@@ -322,8 +342,7 @@ export class HassEChartsNativeCard extends LitElement {
     this.sources.clear();
     clearTimeout(this.rangeTimer);
     clearTimeout(this.firstDataTimer);
-    clearTimeout(this.zoomTimer);
-    this.zoomTimer = undefined;
+    this.zoom.stop();
     clearInterval(this.refreshTimer);
   }
 
@@ -374,14 +393,9 @@ export class HassEChartsNativeCard extends LitElement {
 
   /** Milliseconds of the displayed range per pixel, between RENDER_THROTTLE and MAX_DATA_WAIT. */
   private dataInterval(): number {
-    const r = this.displayRange();
+    const r = this.zoom.shown();
     if (!r || !this.width) return RENDER_THROTTLE;
     return Math.min(MAX_DATA_WAIT, Math.max(RENDER_THROTTLE, (r.end - r.start) / this.width));
-  }
-
-  /** How far the data and the x-axis reach past the shown window (charts with dataZoom), else 0. */
-  private padding(shown: Range): number {
-    return this.view || this.zoomable ? (shown.end - shown.start) * PAN_PADDING : 0;
   }
 
   private seriesData(): Map<FoundRef, SeriesPoint[]> {
@@ -389,14 +403,11 @@ export class HassEChartsNativeCard extends LitElement {
     const now = Date.now();
     if (typeof this.config.span === "string") this.range = resolveSpan(this.config.span, now, this.timeZone);
     const range = this.range!;
-    const shown = this.displayRange()!;
-    const pad = this.padding(shown);
+    const shown = this.zoom.shown()!;
+    const pad = this.zoom.padding(shown);
     for (const [r, source] of this.sources) {
       const transform = this.transforms.get(r);
-      const loaders = pad ? this.past.get(r) : undefined;
-      const past = loaders && combineSamples(loaders.map((l) => l.samples), source.ref.combine);
-      const first = source.samples[0]?.[0] ?? Infinity;
-      const samples = past?.length ? [...past.filter((p) => p[0] < first), ...source.samples] : source.samples;
+      const samples = this.zoom.samples(r, source, pad);
       data.set(
         r,
         processSeries(samples, {
@@ -419,43 +430,6 @@ export class HassEChartsNativeCard extends LitElement {
     return data;
   }
 
-  /**
-   * The x range is the zoomed window, else the whole span: rolling spans end now anyway; fixed spans (today, the
-   * last 11 days incl. today) show their full extent like HA's energy dashboard, so today's column is not cut at
-   * the current time.
-   */
-  private displayRange(): Range | undefined {
-    return this.view ?? this.range;
-  }
-
-  /**
-   * Zoom, pan and reset. ECharts draws the window at once; once it settles, the card loads what is missing before
-   * the span and redraws with data resampled for the window (finer when zoomed in) and the axis padded around it.
-   * A window equal to the span is no zoom, so a rolling span keeps rolling after a reset.
-   */
-  private onZoom(win?: { min: number; max: number }): void {
-    const range = this.range;
-    const same = !win || !range || (Math.abs(win.min - range.start) < 1000 && Math.abs(win.max - range.end) < 1000);
-    this.view = same ? undefined : { start: win!.min, end: win!.max };
-    clearTimeout(this.zoomTimer);
-    this.zoomTimer = win
-      ? window.setTimeout(() => {
-          this.zoomTimer = undefined;
-          this.applyZoom();
-        }, ZOOM_SETTLE)
-      : undefined;
-    if (!win) this.applyZoom();
-  }
-
-  private applyZoom(): void {
-    // After a reset the data before the span is no longer shown (except the padding).
-    if (!this.view) this.past.clear();
-    this.loadPast();
-    this.dirtyData = true;
-    this.lastRender = 0;
-    this.scheduleRender(true);
-  }
-
   /** The visible x window of the chart (after dataZoom). */
   private chartWindow(): { min: number; max: number } | undefined {
     const extent = this.chart?.getModel?.()?.getComponent?.("xAxis", 0)?.axis?.scale?.getExtent?.();
@@ -466,32 +440,6 @@ export class HassEChartsNativeCard extends LitElement {
   private get zoomable(): boolean {
     const zoom = this.options.dataZoom;
     return (Array.isArray(zoom) ? zoom.length > 0 : !!zoom) && this.refs.some(isTimeSeries);
-  }
-
-  /** Loads what the shown window and its pan padding need from before the span. */
-  private loadPast(): void {
-    const range = this.range;
-    const view = this.view ?? (this.zoomable ? range : undefined);
-    if (!view || !range) return;
-    const length = view.end - view.start;
-    if (view.start - length * PAN_PADDING < range.start) {
-      for (const [r, source] of this.sources) {
-        // State and service sources have no past; reduced values (pie slices) show the span only.
-        if (!isTimeSeries(r) || source.ref.source === "state" || source.ref.source === "service") continue;
-        let loaders = this.past.get(r);
-        if (!loaders) {
-          loaders = source.ref.entities.map(
-            (e) =>
-              new PastData(() => this._hass!, refFor(source.ref, e), range.start, () => {
-                this.dirtyData = true;
-                this.scheduleRender(true);
-              }),
-          );
-          this.past.set(r, loaders);
-        }
-        for (const l of loaders) void l.load(view.start - length * PAN_PADDING, view.end + length * PAN_PADDING, length);
-      }
-    }
   }
 
   private collectWarnings(): string[] {
@@ -513,15 +461,14 @@ export class HassEChartsNativeCard extends LitElement {
     if (!this._hass || !this.config || !this.isConnected || !this.container || !this.width) return;
     // Off-screen or in a hidden tab: nothing to draw; the next render picks up all changes.
     if (!this.visible || document.hidden) return;
-    // The first chart waits for the data (up to FIRST_DATA_WAIT) instead of drawing empty and filling in later.
-    if (!this.chart) {
-      const waiting = [...this.sources.values()].some((s) => !s.loaded);
-      const left = this.startedAt + FIRST_DATA_WAIT - Date.now();
-      if (waiting && left > 0) {
-        clearTimeout(this.firstDataTimer);
-        this.firstDataTimer = window.setTimeout(() => this.scheduleRender(), left);
-        return;
-      }
+    // After a start (the first chart, a refresh, a fixed span moving on) the chart waits for the data (up to
+    // FIRST_DATA_WAIT) instead of drawing empty and filling in later; until then a chart keeps showing the old data.
+    const waiting = [...this.sources.values()].some((s) => !s.loaded);
+    const left = this.startedAt + FIRST_DATA_WAIT - Date.now();
+    if (waiting && left > 0) {
+      clearTimeout(this.firstDataTimer);
+      this.firstDataTimer = window.setTimeout(() => this.scheduleRender(), left);
+      return;
     }
     // One render at a time; changes that arrive meanwhile are picked up by a follow-up render.
     if (this.rendering) return;
@@ -571,6 +518,7 @@ export class HassEChartsNativeCard extends LitElement {
         }
         const built = buildOptions(ctx);
         this.shownSeries = built.series;
+        keepLegendSelection(this.chart, built);
         this.chart.setOption(built, { notMerge: true });
       } else if (data) {
         const built = buildOptions(ctx);
@@ -607,9 +555,9 @@ export class HassEChartsNativeCard extends LitElement {
     });
     // Zoom and pan load the data of the new window; a reset goes back to the span.
     chart.on("datazoom", () => {
-      if (this.zoomable) this.onZoom(this.chartWindow());
+      if (this.zoomable) this.zoom.move(this.chartWindow());
     });
-    chart.on("restore", () => this.onZoom(undefined));
+    chart.on("restore", () => this.zoom.move(undefined));
   }
 
   private disposeChart(): void {
@@ -620,8 +568,8 @@ export class HassEChartsNativeCard extends LitElement {
 
   private buildContext(): BuildContext {
     const seriesData = this.seriesData();
-    const range = this.displayRange();
-    const pad = range ? this.padding(range) : 0;
+    const range = this.zoom.shown();
+    const pad = range ? this.zoom.padding(range) : 0;
     return {
       echarts: this.options,
       refs: this.refs,
@@ -699,8 +647,22 @@ export class HassEChartsNativeCard extends LitElement {
   `;
 }
 
-/** A time series on the x-axis (not a heatmap pivot, whose columns are categories). */
-export const isTimeSeries = (r: FoundRef): boolean => r.kind === "series" && !r.ref.pivot;
+/**
+ * A full options update (notMerge) starts the legend over: series the user switched off in the legend would come
+ * back with every change of a live value outside the series. The legends keep their selection instead.
+ */
+export function keepLegendSelection(chart: any, options: Record<string, any>): void {
+  if (options.legend === undefined) return;
+  const legends: unknown[] = Array.isArray(options.legend) ? options.legend : [options.legend];
+  legends.forEach((legend, i) => {
+    const selected = chart.getModel?.()?.getComponent?.("legend", i)?.option?.selected;
+    if (!legend || typeof legend !== "object" || !selected || typeof selected !== "object") return;
+    const l = legend as Record<string, any>;
+    l.selected = { ...(l.selected ?? {}), ...selected };
+  });
+}
+
+export { isTimeSeries };
 
 /** References backed by a data source: time series, and values reduced from the span or computed by `map`. */
 const hasSource = (r: FoundRef): boolean =>

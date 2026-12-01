@@ -62,15 +62,43 @@ export function echartsTheme(el: Element, darkMode: boolean): Record<string, any
   };
 }
 
-const VAR_RE = /var\(\s*(--[\w-]+)\s*(?:,\s*([^)]+))?\)/g;
+/**
+ * Replaces each var(--x[, fallback]) in `text` with the computed value of --x, else the fallback. The fallback may
+ * contain brackets and further var(): var(--a, rgb(1, 2, 3)), var(--a, var(--b, #fff)).
+ */
+export function replaceCssVars(text: string, lookup: (name: string) => string): string {
+  let out = "";
+  let i = 0;
+  for (let at = text.indexOf("var(", i); at !== -1; at = text.indexOf("var(", i)) {
+    // The closing bracket of this var(), past the brackets of its fallback.
+    let depth = 0;
+    let comma = -1;
+    let end = -1;
+    for (let j = at + 3; j < text.length; j++) {
+      const c = text[j];
+      if (c === "(") depth++;
+      else if (c === ")" && --depth === 0) {
+        end = j;
+        break;
+      } else if (c === "," && depth === 1 && comma === -1) comma = j;
+    }
+    if (end === -1) break;
+    const name = text.slice(at + 4, comma === -1 ? end : comma).trim();
+    const fallback = comma === -1 ? "" : text.slice(comma + 1, end).trim();
+    out += text.slice(i, at) + (lookup(name).trim() || (fallback && replaceCssVars(fallback, lookup)));
+    i = end + 1;
+  }
+  return out + text.slice(i);
+}
 
 /** Replaces var(--x[, fallback]) in all strings of `options` with the computed value. */
 export function resolveCssVars(options: unknown, el: Element): unknown {
   const css = getComputedStyle(el);
+  const lookup = (name: string) => (name.startsWith("--") ? css.getPropertyValue(name) : "");
   const walk = (value: unknown): unknown => {
     if (typeof value === "string") {
       if (!value.includes("var(")) return value;
-      return value.replace(VAR_RE, (_m, name: string, fallback?: string) => css.getPropertyValue(name).trim() || fallback?.trim() || "");
+      return replaceCssVars(value, lookup);
     }
     if (Array.isArray(value)) return value.map(walk);
     if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {

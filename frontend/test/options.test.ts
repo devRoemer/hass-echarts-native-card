@@ -371,6 +371,22 @@ describe("theme", () => {
     expect(options.color).toEqual(["#ff0000", "#00ff00"]);
     expect(options.series[0].itemStyle.color).toBe("#ff0000");
   });
+  it("resolves var() whose fallback has brackets or another var()", () => {
+    const { options } = build({
+      color: ["var(--my-red, rgb(1, 2, 3))", "var(--my-red, var(--nope))", "var(--nope, rgb(1, 2, 3))", "var(--nope, var(--my-red))", "var(--nope, var(--no, #abc))"],
+      series: [{ lineStyle: { shadowColor: "0 0 var(--nope) var(--my-red)" }, data: { ha_entity: "sensor.t" } }],
+    });
+    expect(options.color).toEqual(["#ff0000", "#ff0000", "rgb(1, 2, 3)", "#ff0000", "#abc"]);
+    expect(options.series[0].lineStyle.shadowColor).toBe("0 0  #ff0000");
+  });
+  it("hands the points of time series over as they are, without copying them", () => {
+    const points: SeriesPoint[] = [[0, 1], [1, 2]];
+    const { options } = build({ series: [{ itemStyle: { color: "var(--my-red)" }, data: { ha_entity: "sensor.t" } }, { type: "pie", data: [{ value: { ha_entity: "sensor.h" }, itemStyle: { color: "var(--my-red)" } }] }] }, {}, { 0: points });
+    expect(options.series[0].data).toBe(points);
+    expect(options.series[0].itemStyle.color).toBe("#ff0000");
+    // Items (pie slices) are the user's: their colors are resolved.
+    expect(options.series[1].data[0].itemStyle.color).toBe("#ff0000");
+  });
 });
 
 describe("shapes", () => {

@@ -35,7 +35,7 @@ const xWindow = (page: Page, index: number) =>
     const [min, max] = el.chart.getModel().getComponent("xAxis", 0).axis.scale.getExtent();
     const x = el.chart.getOption().xAxis[0];
     const data = el.chart.getOption().series[0].data as [number, number][];
-    return { min, max, extentMin: x.min, extentMax: x.max, points: data.length, first: data[0][0], last: data[data.length - 1][0], spanStart: el.range.start, zoomed: !!el.view };
+    return { min, max, extentMin: x.min, extentMax: x.max, points: data.length, first: data[0][0], last: data[data.length - 1][0], spanStart: el.range.start, zoomed: !!el.zoom.view };
   }, index);
 
 /** The plot area in page coordinates. */
@@ -87,6 +87,25 @@ test("hass updates for unrelated entities do not re-render options", async ({ pa
   expect((await calls(page, index)).options).toBe(0);
 });
 
+test("hass updates that change nothing the card shows skip its live values and names", async ({ page }) => {
+  await openHarness(page);
+  // sensor.power changes every 10 s, sensor.temp_living every 2 minutes.
+  const { index } = await mount(page, { echarts: { title: { text: { ha_entity: "sensor.temp_living" } }, series: [{ data: { ha_entity: "sensor.temp_living" } }] } });
+  await settle(page, index);
+  await page.evaluate((i) => {
+    const el = (window as any).__mounted[i].el;
+    const orig = el.computeLiveSignature.bind(el);
+    el.__signatures = 0;
+    el.computeLiveSignature = () => (el.__signatures++, orig());
+  }, index);
+  const s0 = await stats(page);
+  await page.clock.runFor(60_000);
+  const s1 = await stats(page);
+  const signatures = await page.evaluate((i) => (window as any).__mounted[i].el.__signatures, index);
+  expect(s1.hassUpdates - s0.hassUpdates).toBeGreaterThan(3);
+  expect(signatures).toBeLessThanOrEqual(1);
+});
+
 test("a changed live value updates the options", async ({ page }) => {
   await openHarness(page);
   const { index } = await mount(page, { echarts: { title: { text: { ha_entity: "sensor.power" } }, series: [{ data: { ha_entity: "sensor.temp_living" } }] } });
@@ -97,6 +116,38 @@ test("a changed live value updates the options", async ({ page }) => {
   await settle(page, index);
   expect((await calls(page, index)).options).toBeGreaterThan(0);
   expect((await inspect(page, index)).text).not.toBe(t0);
+});
+
+test("legend selection survives a full options update", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, {
+    echarts: { title: { text: { ha_entity: "sensor.power" } }, series: [{ data: { ha_entity: "sensor.temp_living" } }, { data: { ha_entity: "sensor.temp_outdoor" } }] },
+  });
+  await settle(page, index);
+  const name = (await inspect(page, index)).legend[0];
+  const selected = () => page.evaluate(({ i, name }) => (window as any).__mounted[i].el.chart.getModel().getComponent("legend").isSelected(name), { i: index, name });
+  await page.evaluate(({ i, name }) => (window as any).__mounted[i].el.chart.dispatchAction({ type: "legendUnSelect", name }), { i: index, name });
+  await countUpdates(page, index);
+  // The title shows a live value: its changes rebuild the options.
+  await page.clock.runFor(60_000);
+  await settle(page, index);
+  expect((await calls(page, index)).options).toBeGreaterThan(0);
+  expect(await selected()).toBe(false);
+});
+
+test("a refresh without live updates keeps the old data until the new data is drawn", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, { span: "1h", refresh: "1m", echarts: { series: [{ data: { ha_entity: "sensor.power" } }] } });
+  await settle(page, index);
+  const before = await lastPoint(page, index);
+  // Just past the refresh: the new subscription has not answered yet.
+  const untilRefresh = await page.evaluate((i) => (window as any).__mounted[i].el.startedAt + 60_000 + 10 - Date.now(), index);
+  await page.clock.runFor(untilRefresh);
+  expect(((await inspect(page, index)).series[0] as unknown[]).length).toBeGreaterThan(0);
+  await page.clock.runFor(2000);
+  await settle(page, index);
+  const after = await lastPoint(page, index);
+  expect(after[0]).toBeGreaterThan(before[0] + 50_000);
 });
 
 test("a changed live pie value only updates the data", async ({ page }) => {

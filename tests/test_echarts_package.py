@@ -42,12 +42,23 @@ class ParseRegistryTest(unittest.TestCase):
             "versions": {v: {"dist": {"tarball": v}} for v in ["4.7.0", "8.10.0-rc.1", "6.1.0", "8.10.0", "10.0.0"]},
         }
         info = echarts_package.parse_registry(meta)
-        self.assertEqual(info.versions, ["10.0.0", "8.10.0", "6.1.0", "4.7.0"])
+        self.assertEqual(info.versions, ["10.0.0", "8.10.0", "6.1.0"])
         self.assertEqual(info.latest, "6.1.0")
 
+    def test_leaves_out_versions_before_6(self) -> None:
+        """The card needs ECharts 6; older versions are neither offered nor installable via the update entity."""
+        meta = {"dist-tags": {"latest": "6.1.0"}, "versions": {v: {"dist": {}} for v in ["3.8.5", "4.9.0", "5.6.0", "6.0.0", "6.1.0"]}}
+        info = echarts_package.parse_registry(meta)
+        self.assertEqual(info.versions, ["6.1.0", "6.0.0"])
+        self.assertEqual(set(info.dist), {"6.1.0", "6.0.0"})
+
+    def test_only_old_versions(self) -> None:
+        with self.assertRaises(echarts_package.EChartsPackageError):
+            echarts_package.parse_registry({"versions": {"5.6.0": {}}})
+
     def test_latest_falls_back_to_newest_stable(self) -> None:
-        meta = {"dist-tags": {"latest": "9.0.0-beta"}, "versions": {"1.0.0": {}, "9.0.0-beta": {}}}
-        self.assertEqual(echarts_package.parse_registry(meta).latest, "1.0.0")
+        meta = {"dist-tags": {"latest": "9.0.0-beta"}, "versions": {"6.0.0": {}, "9.0.0-beta": {}}}
+        self.assertEqual(echarts_package.parse_registry(meta).latest, "6.0.0")
 
     def test_no_versions(self) -> None:
         with self.assertRaises(echarts_package.EChartsPackageError):
