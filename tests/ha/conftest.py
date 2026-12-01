@@ -11,8 +11,8 @@ from custom_components.hass_echarts_native_card.echarts_package import RegistryI
 
 INFO = RegistryInfo(
     latest="6.1.0",
-    versions=["6.1.0", "6.0.0", "5.6.0"],
-    dist={v: {"tarball": f"https://registry.npmjs.org/echarts/-/echarts-{v}.tgz", "integrity": "sha512-x"} for v in ["6.1.0", "6.0.0", "5.6.0"]},
+    versions=["6.1.0", "6.0.0"],
+    dist={v: {"tarball": f"https://registry.npmjs.org/echarts/-/echarts-{v}.tgz", "integrity": "sha512-x"} for v in ["6.1.0", "6.0.0"]},
 )
 
 

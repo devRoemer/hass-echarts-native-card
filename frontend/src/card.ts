@@ -288,9 +288,11 @@ export class HassEChartsNativeCard extends LitElement {
       const source = createSource(() => this._hass!, r.ref, this.range, live, () => {
         this.dirtyData = true;
         // First data and statistics (polled at most every 5 minutes) show at once; live history at the data pace.
-        const urgent = !shown || !source.stepData;
+        const first = !shown;
+        const urgent = first || !source.stepData;
         shown = source.loaded;
-        if (live || !this.chart) this.scheduleRender(urgent);
+        // Without live refresh only the data of a (re)start is drawn: it replaces what the chart showed before.
+        if (live || first || !this.chart) this.scheduleRender(urgent);
       }, this.maps.get(r), this.serviceData.get(r));
       this.sources.set(r, source);
       source.start();
@@ -513,15 +515,14 @@ export class HassEChartsNativeCard extends LitElement {
     if (!this._hass || !this.config || !this.isConnected || !this.container || !this.width) return;
     // Off-screen or in a hidden tab: nothing to draw; the next render picks up all changes.
     if (!this.visible || document.hidden) return;
-    // The first chart waits for the data (up to FIRST_DATA_WAIT) instead of drawing empty and filling in later.
-    if (!this.chart) {
-      const waiting = [...this.sources.values()].some((s) => !s.loaded);
-      const left = this.startedAt + FIRST_DATA_WAIT - Date.now();
-      if (waiting && left > 0) {
-        clearTimeout(this.firstDataTimer);
-        this.firstDataTimer = window.setTimeout(() => this.scheduleRender(), left);
-        return;
-      }
+    // After a start (the first chart, a refresh, a fixed span moving on) the chart waits for the data (up to
+    // FIRST_DATA_WAIT) instead of drawing empty and filling in later; until then a chart keeps showing the old data.
+    const waiting = [...this.sources.values()].some((s) => !s.loaded);
+    const left = this.startedAt + FIRST_DATA_WAIT - Date.now();
+    if (waiting && left > 0) {
+      clearTimeout(this.firstDataTimer);
+      this.firstDataTimer = window.setTimeout(() => this.scheduleRender(), left);
+      return;
     }
     // One render at a time; changes that arrive meanwhile are picked up by a follow-up render.
     if (this.rendering) return;
@@ -571,6 +572,7 @@ export class HassEChartsNativeCard extends LitElement {
         }
         const built = buildOptions(ctx);
         this.shownSeries = built.series;
+        keepLegendSelection(this.chart, built);
         this.chart.setOption(built, { notMerge: true });
       } else if (data) {
         const built = buildOptions(ctx);
@@ -697,6 +699,21 @@ export class HassEChartsNativeCard extends LitElement {
       border-left-color: var(--error-color, #db4437);
     }
   `;
+}
+
+/**
+ * A full options update (notMerge) starts the legend over: series the user switched off in the legend would come
+ * back with every change of a live value outside the series. The legends keep their selection instead.
+ */
+export function keepLegendSelection(chart: any, options: Record<string, any>): void {
+  if (options.legend === undefined) return;
+  const legends: unknown[] = Array.isArray(options.legend) ? options.legend : [options.legend];
+  legends.forEach((legend, i) => {
+    const selected = chart.getModel?.()?.getComponent?.("legend", i)?.option?.selected;
+    if (!legend || typeof legend !== "object" || !selected || typeof selected !== "object") return;
+    const l = legend as Record<string, any>;
+    l.selected = { ...(l.selected ?? {}), ...selected };
+  });
 }
 
 /** A time series on the x-axis (not a heatmap pivot, whose columns are categories). */

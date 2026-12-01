@@ -7,9 +7,11 @@ import re
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hass_echarts_native_card.echarts_package import EChartsPackageError
@@ -158,9 +160,17 @@ async def test_update_entity_and_install(hass: HomeAssistant, registry, bundle_d
 
 async def test_install_specific_version(hass: HomeAssistant, registry, bundle_download, frontend) -> None:
     entry = await _setup(hass, "6.1.0")
-    await hass.services.async_call("update", "install", {"entity_id": "update.echarts", "version": "5.6.0"}, blocking=True)
+    await hass.services.async_call("update", "install", {"entity_id": "update.echarts", "version": "6.0.0"}, blocking=True)
     await hass.async_block_till_done()
-    assert entry.data == {CONF_ECHARTS_VERSION: "5.6.0"}
+    assert entry.data == {CONF_ECHARTS_VERSION: "6.0.0"}
+
+
+async def test_versions_before_6_cannot_be_installed(hass: HomeAssistant, registry, bundle_download, frontend) -> None:
+    """The registry info only lists versions the card supports, so the update entity refuses older ones."""
+    entry = await _setup(hass, "6.1.0")
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call("update", "install", {"entity_id": "update.echarts", "version": "5.6.0"}, blocking=True)
+    assert entry.data == {CONF_ECHARTS_VERSION: "6.1.0"}
 
 
 async def test_options_flow_switches_version(hass: HomeAssistant, registry, bundle_download, frontend) -> None:

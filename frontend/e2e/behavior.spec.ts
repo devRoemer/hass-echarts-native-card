@@ -99,6 +99,38 @@ test("a changed live value updates the options", async ({ page }) => {
   expect((await inspect(page, index)).text).not.toBe(t0);
 });
 
+test("legend selection survives a full options update", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, {
+    echarts: { title: { text: { ha_entity: "sensor.power" } }, series: [{ data: { ha_entity: "sensor.temp_living" } }, { data: { ha_entity: "sensor.temp_outside" } }] },
+  });
+  await settle(page, index);
+  const name = (await inspect(page, index)).legend[0];
+  const selected = () => page.evaluate(({ i, name }) => (window as any).__mounted[i].el.chart.getModel().getComponent("legend").isSelected(name), { i: index, name });
+  await page.evaluate(({ i, name }) => (window as any).__mounted[i].el.chart.dispatchAction({ type: "legendUnSelect", name }), { i: index, name });
+  await countUpdates(page, index);
+  // The title shows a live value: its changes rebuild the options.
+  await page.clock.runFor(60_000);
+  await settle(page, index);
+  expect((await calls(page, index)).options).toBeGreaterThan(0);
+  expect(await selected()).toBe(false);
+});
+
+test("a refresh without live updates keeps the old data until the new data is drawn", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, { span: "1h", refresh: "1m", echarts: { series: [{ data: { ha_entity: "sensor.power" } }] } });
+  await settle(page, index);
+  const before = await lastPoint(page, index);
+  // Just past the refresh: the new subscription has not answered yet.
+  const untilRefresh = await page.evaluate((i) => (window as any).__mounted[i].el.startedAt + 60_000 + 10 - Date.now(), index);
+  await page.clock.runFor(untilRefresh);
+  expect(((await inspect(page, index)).series[0] as unknown[]).length).toBeGreaterThan(0);
+  await page.clock.runFor(2000);
+  await settle(page, index);
+  const after = await lastPoint(page, index);
+  expect(after[0]).toBeGreaterThan(before[0] + 50_000);
+});
+
 test("a changed live pie value only updates the data", async ({ page }) => {
   await openHarness(page);
   const { index } = await mount(page, { echarts: { series: [{ type: "pie", radius: ["40%", "65%"], data: [{ ha_entity: "sensor.power" }, { ha_entity: "sensor.temp_living" }] }] } });

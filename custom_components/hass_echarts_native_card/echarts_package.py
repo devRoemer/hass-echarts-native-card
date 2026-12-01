@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .const import ECHARTS_FILE_PREFIX, REGISTRY_HOST
+from .const import ECHARTS_FILE_PREFIX, MIN_ECHARTS_VERSION, REGISTRY_HOST
 
 # The full browser build inside the npm package: every chart type and component, defines window.echarts.
 BUNDLE_CANDIDATES = ("package/dist/echarts.min.js",)
@@ -43,11 +43,12 @@ def parse_version(version: str) -> tuple[int, ...]:
 
 
 def parse_registry(meta: dict[str, Any]) -> RegistryInfo:
-    """Extract stable versions (newest first) and their download info."""
+    """Extract the stable versions the card supports (newest first) and their download info."""
     versions = meta.get("versions") or {}
-    stable = sorted((v for v in versions if _STABLE.match(v)), key=parse_version, reverse=True)
+    minimum = parse_version(MIN_ECHARTS_VERSION)
+    stable = sorted((v for v in versions if _STABLE.match(v) and parse_version(v) >= minimum), key=parse_version, reverse=True)
     if not stable:
-        raise EChartsPackageError("the npm registry lists no ECharts versions")
+        raise EChartsPackageError(f"the npm registry lists no ECharts version from {MIN_ECHARTS_VERSION} on")
     latest = meta.get("dist-tags", {}).get("latest")
     if latest not in stable:
         latest = stable[0]
