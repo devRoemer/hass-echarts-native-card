@@ -1,6 +1,6 @@
 // Finds data references ({ha_entity: …}) inside the echarts block and classifies them by position.
 
-import { completeRef, ConfigError, REF_KEY, validateRefFields, type DataRef } from "./config";
+import { checkRef, completeRef, ConfigError, REF_KEY, validateRefFields, type DataRef } from "./config";
 
 export type RefKind = "series" | "scalar" | "number" | "text";
 
@@ -31,6 +31,7 @@ function refFor(path: (string | number)[], raw: Record<string, any>, kind: RefKi
     applicable = {};
     for (const key of LIVE_DEFAULT_KEYS) if (defaults[key] !== undefined) (applicable as any)[key] = defaults[key];
   }
+  checkRef(formatPath(path), fields, applicable);
   return completeRef(fields, applicable);
 }
 

@@ -62,17 +62,15 @@ export interface ProcessOptions {
   pad?: boolean;
   /** Downsample to about `maxPoints` (default: true). Off for values reduced from the span, which need every point. */
   downsample?: boolean;
-  /** Receives the number, or the state text for non-numeric states (e.g. "on", "defrost"). */
+  /** Receives the number, or the state text for non-numeric states (e.g. "on", "defrost"), and its time as shown (after `offset`). */
   transform?: (x: number | string | null, t: number) => unknown;
 }
 
 export function processSeries(samples: Sample[], o: ProcessOptions): SeriesPoint[] {
   const offset = o.ref.offset ? parseDuration(o.ref.offset) : 0;
-  let data: Point[] = o.transform ? samples.map(([t, v]) => [t, toNumber(o.transform!(v, t))]) : samples.map(([t, v]) => [t, toNumber(v)]);
+  // Shift fetched data (start+offset … end+offset) onto the displayed range; transform sees the time it is shown at.
+  let data: Point[] = samples.map(([t, v]) => [t - offset, o.transform ? toNumber(o.transform(v, t - offset)) : toNumber(v)]);
   data = applyFill(data, o.ref.fill);
-
-  // Shift fetched data (start+offset … end+offset) onto the displayed range.
-  if (offset) data = data.map(([t, v]) => [t - offset, v]);
 
   if (o.ref.group && (SHAPE_FUNCS as readonly string[]).includes(o.ref.group.func)) {
     return groupShaped(data, o.ref.group.func as ShapeFunc, o.ref.group.every!, o.start, Math.min(o.end, o.now), o.timeZone, o.stepData);

@@ -24,6 +24,8 @@ const MAX_DATA_WAIT = 60_000;
 const FIRST_DATA_WAIT = 5000;
 /** After a touch ends, the tooltip is hidden again after this long (past ECharts' tooltip throttle). */
 const TOUCH_TIP_SETTLE = 300;
+/** The translated text for each way loading ECharts can fail. */
+const LOAD_ERRORS = { missing: "warn.echarts_missing", not_defined: "warn.echarts_not_defined", load_failed: "warn.echarts_load_failed" } as const;
 
 export class HassEChartsNativeCard extends LitElement {
   static override properties = {
@@ -53,6 +55,8 @@ export class HassEChartsNativeCard extends LitElement {
   private generation = 0;
   private sources = new Map<FoundRef, DataSource>();
   private range?: Range;
+  /** The time zone the sources started in: aligned spans, their midnight and the buckets follow it. */
+  private startedTimeZone?: string;
   /** Zoom and pan: the window shown and the data before the span it needs. */
   private zoom = new ZoomWindow({
     hass: () => this._hass!,
@@ -92,6 +96,8 @@ export class HassEChartsNativeCard extends LitElement {
   private loadWarning?: string;
   /** The series as last sent to the chart (data updates merge into it), for the tooltip. */
   private shownSeries?: unknown[];
+  /** Series and item under the pointer when the current press began, for a hold on them. */
+  private pressed?: { seriesIndex?: number; dataIndex?: number };
 
   constructor() {
     super();
@@ -123,6 +129,7 @@ export class HassEChartsNativeCard extends LitElement {
     const options = compileEChartsEvals(config.echarts, this.scope);
 
     const restart = this.running;
+    const heightChanged = this.config !== undefined && config.height !== this.config.height;
     this.stopSources();
     this.config = config;
     this.refs = refs;
@@ -133,10 +140,18 @@ export class HassEChartsNativeCard extends LitElement {
     this.liveSignature = "";
     this.liveSeriesSignature = "";
     this.hassInputs = [];
+    // EVAL code sees the entities of the new config at once, not only after the next state change.
+    if (this._hass) this.updateScopeEntities(this._hass);
     this.zoom.reset();
     this.generation++;
     this.dirtyOptions = true;
     this.disposeChart();
+    // A new height (e.g. typed in the editor) decides the height mode again, as for a new card.
+    if (heightChanged && this.hasUpdated && this.container) {
+      this.fixedHeight = undefined;
+      Object.assign(this.container.style, { height: "", flex: "" });
+      this.onResize();
+    }
     if (restart) this.startSources();
     this.requestUpdate();
   }
@@ -147,13 +162,14 @@ export class HassEChartsNativeCard extends LitElement {
     this.scope.hass = hass;
     // HA hands over a new hass on every state change of any entity, but keeps the objects that did not change.
     if (!first && this.sameHassInputs(hass)) return;
-    const entities: Record<string, unknown> = {};
-    for (const r of this.refs) for (const e of r.ref.entities) entities[e] = hass.states[e];
-    this.scope.entities = entities;
+    this.updateScopeEntities(hass);
 
     if (first) this.maybeStart();
     else if (this.running && [...this.sources.values()].some((s) => s.ref.entities.some((e) => !hass.states[e]) !== !!s.missing)) {
       // An entity appeared or disappeared (e.g. during HA startup): fetch again.
+      this.restartSources();
+    } else if (this.running && this.timeZone !== this.startedTimeZone) {
+      // Another time zone (the server's, or the profile setting): aligned spans start at another midnight.
       this.restartSources();
     } else for (const s of this.sources.values()) s.hassChanged?.(hass);
     const sig = this.computeLiveSignature();
@@ -170,14 +186,21 @@ export class HassEChartsNativeCard extends LitElement {
     }
   }
 
+  /** The entities of the card's references, for EVAL code (`entities`). */
+  private updateScopeEntities(hass: HomeAssistant): void {
+    const entities: Record<string, unknown> = {};
+    for (const r of this.refs) for (const e of r.ref.entities) entities[e] = hass.states[e];
+    this.scope.entities = entities;
+  }
+
   /**
-   * Whether nothing this card shows changed since the last hass: its entities' states, theme, language and the
-   * registries entity names come from. A transform of a live value may read any entity, so with one it always counts
+   * Whether nothing this card shows changed since the last hass: its entities' states, theme, language, the server
+   * config (time zone) and the registries entity names come from. A transform of a live value may read any entity, so with one it always counts
    * as changed.
    */
   private sameHassInputs(hass: HomeAssistant): boolean {
     const h = hass as HomeAssistant & Record<string, unknown>;
-    const inputs: unknown[] = [h.themes, h.locale, h.language, h.formatEntityName, h.entities, h.devices, h.areas];
+    const inputs: unknown[] = [h.themes, h.locale, h.language, h.config, h.formatEntityName, h.entities, h.devices, h.areas];
     for (const r of this.refs) for (const e of r.ref.entities) inputs.push(hass.states[e]);
     const previous = this.hassInputs;
     this.hassInputs = inputs;
@@ -189,8 +212,9 @@ export class HassEChartsNativeCard extends LitElement {
     return this._hass;
   }
 
+  /** Rows of 50 px in the masonry view: the chart and the card's padding. */
   getCardSize(): number {
-    return 5;
+    return typeof this.config?.height === "number" ? Math.ceil((this.config.height + 8) / 50) : 5;
   }
 
   getGridOptions() {
@@ -221,7 +245,7 @@ export class HassEChartsNativeCard extends LitElement {
 
   protected override firstUpdated(_changed: PropertyValues): void {
     const container = this.container;
-    this.gesture = new GestureGuard(container, () => this.onAction("hold", -1));
+    this.gesture = new GestureGuard(container, () => this.onAction("hold", this.pressed?.seriesIndex ?? -1, this.pressed?.dataIndex));
     container.addEventListener("click", (e) => {
       // ECharts handles clicks on the chart itself (with the series index); this catches the rest of the card.
       if (this.gesture?.consumeHold()) e.stopPropagation();
@@ -300,6 +324,7 @@ export class HassEChartsNativeCard extends LitElement {
     this.running = true;
     this.startedAt = Date.now();
     const tz = this.timeZone;
+    this.startedTimeZone = tz;
     this.range = resolveSpan(this.config.span, Date.now(), tz);
     const live = this.config.refresh === "live";
     for (const r of this.refs) {
@@ -359,7 +384,8 @@ export class HassEChartsNativeCard extends LitElement {
   private computeLiveSignature(): { options: string; series: string } {
     const hass = this._hass!;
     const ctx = { hass, transforms: this.transforms };
-    const options: unknown[] = [hass.themes?.darkMode, hass.themes?.theme, hass.locale?.language, hass.locale?.number_format, hass.locale?.time_format];
+    // The time zone: axis labels and tooltip times are formatted in it.
+    const options: unknown[] = [hass.themes?.darkMode, hass.themes?.theme, hass.locale?.language, hass.locale?.number_format, hass.locale?.time_format, this.config ? this.timeZone : undefined];
     const series: unknown[] = [];
     for (const r of this.refs) {
       if (r.kind === "scalar" || (r.kind === "number" && r.path[0] === "series")) {
@@ -527,10 +553,7 @@ export class HassEChartsNativeCard extends LitElement {
       }
       this._fatal = undefined;
     } catch (e: any) {
-      this._fatal =
-        e instanceof EChartsLoadError
-          ? localize(this._hass, e.code === "missing" ? "warn.echarts_missing" : "warn.echarts_not_defined", { url: e.url ?? "" })
-          : (e?.message ?? String(e));
+      this._fatal = e instanceof EChartsLoadError ? localize(this._hass, LOAD_ERRORS[e.code], { url: e.url ?? "" }) : (e?.message ?? String(e));
     } finally {
       this.rendering = false;
       if ((this.dirtyData || this.dirtyOptions) && generation === this.generation && !this._fatal) this.scheduleRender();
@@ -552,6 +575,13 @@ export class HassEChartsNativeCard extends LitElement {
     });
     chart.getZr?.().on("click", (e: { target?: unknown }) => {
       if (!e.target) this.onAction("tap", -1);
+    });
+    // Like a tap, a hold acts on the series it started on (ECharts reports the press, not the hold).
+    chart.on("mousedown", (p: { componentType?: string; seriesIndex?: number; dataIndex?: number }) => {
+      this.pressed = p.componentType === "series" ? { seriesIndex: p.seriesIndex, dataIndex: p.dataIndex } : undefined;
+    });
+    chart.getZr?.().on("mousedown", (e: { target?: unknown }) => {
+      if (!e.target) this.pressed = undefined;
     });
     // Zoom and pan load the data of the new window; a reset goes back to the span.
     chart.on("datazoom", () => {
@@ -629,6 +659,10 @@ export class HassEChartsNativeCard extends LitElement {
       flex: 1;
       min-height: 0;
       cursor: pointer;
+      /* A long press is the hold action: no text selection or iOS callout on the chart's labels. */
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
     }
     .warning {
       margin: 0 8px 4px;

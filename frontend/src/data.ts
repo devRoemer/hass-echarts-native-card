@@ -331,13 +331,24 @@ export class MappedSource implements DataSource {
 /** Zoomed out further than this, `source: auto` shows the part before the span from statistics, not state history. */
 const PAST_HISTORY_LIMIT = 7 * 86_400_000;
 
+/** A past range that does not arrive within this time counts as failed (the zoom stops waiting for it). */
+const PAST_TIMEOUT = 60_000;
+
 /** State history of a past range, fetched once (not live). */
 function fetchHistoryOnce(hass: HomeAssistant, entityId: string, attribute: string | undefined, start: number, end: number): Promise<Sample[]> {
   return new Promise((resolve, reject) => {
     const feed = new HistoryFeed(hass, { entityId, attribute, start, end });
-    const unlisten = feed.listen(() => {
+    const done = () => {
+      clearTimeout(timer);
       unlisten();
       feed.stop();
+    };
+    const timer = setTimeout(() => {
+      done();
+      reject(new Error("history request timed out"));
+    }, PAST_TIMEOUT);
+    const unlisten = feed.listen(() => {
+      done();
       if (feed.error) reject(new Error(feed.error));
       else resolve(feed.points);
     });

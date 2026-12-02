@@ -29,12 +29,20 @@ export class GestureGuard {
   private tapped = false;
   private startX = 0;
   private startY = 0;
+  /** The current press is a touch (its long press opens no menu). */
+  private touch = false;
 
   constructor(
     el: HTMLElement,
     private onHold: () => void,
   ) {
     el.addEventListener("pointerdown", (e) => {
+      this.touch = e.pointerType === "touch";
+      // Only the main button (and touch, pen) taps and holds; holding the right button opens the browser's menu.
+      if (e.button > 0) {
+        this.cancel();
+        return;
+      }
       this.held = false;
       this.moved = false;
       this.tapped = false;
@@ -52,6 +60,10 @@ export class GestureGuard {
       if (Math.hypot(e.clientX - this.startX, e.clientY - this.startY) > MOVE_TOLERANCE) this.cancel();
     });
     el.addEventListener("pointercancel", () => this.cancel());
+    // A long press on a touch screen is the hold action, not the browser's menu (like HA's own cards).
+    el.addEventListener("contextmenu", (e) => {
+      if (this.touch) e.preventDefault();
+    });
     for (const ev of ["pointerup", "pointerleave"]) el.addEventListener(ev, () => clearTimeout(this.timer));
   }
 

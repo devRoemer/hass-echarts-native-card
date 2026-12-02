@@ -6,7 +6,11 @@ import { parseCalendarDuration, parseDuration, SPAN_UNITS, type SpanConfig } fro
 export const HA_KEYS = ["type", "grid_options", "visibility", "view_layout", "card_mod", "layout_options"];
 export const CARD_KEYS = ["span", "refresh", "time_zone", "height", "defaults", "tap_action", "hold_action", "echarts_url", "echarts"];
 
-const MIN_SERVICE_REFRESH = 60_000;
+/**
+ * Lowest refresh of the card and of service sources: each refresh loads the data again (and calls the service) in
+ * every open dashboard, so a typo like 0s or 1s must not flood Home Assistant.
+ */
+export const MIN_REFRESH = 60_000;
 
 export const REF_KEY = "ha_entity";
 export const REF_KEYS = [
@@ -120,7 +124,8 @@ function duration(path: string, value: unknown): string {
   } catch (e) {
     throw new ConfigError(path, (e as Error).message);
   }
-  return String(value);
+  // A plain number is milliseconds; as text it would not parse again later.
+  return typeof value === "number" ? `${value}ms` : value;
 }
 
 /** A duration that may also use calendar months (mo) and years (y): span and group.every. */
@@ -131,7 +136,7 @@ function calendarDuration(path: string, value: unknown): string {
   } catch (e) {
     throw new ConfigError(path, (e as Error).message);
   }
-  return String(value);
+  return typeof value === "number" ? `${value}ms` : value;
 }
 
 function evalString(path: string, value: unknown): string {
@@ -141,10 +146,12 @@ function evalString(path: string, value: unknown): string {
 
 function validateSpan(value: unknown): SpanConfig {
   if (value === undefined) return "24h";
-  if (typeof value === "string") {
-    const d = parseCalendarDuration(calendarDuration("span", value));
+  if (typeof value === "string" || typeof value === "number") {
+    // A plain number is milliseconds, like every other duration.
+    const span = calendarDuration("span", value);
+    const d = parseCalendarDuration(span);
     if (d.months < 0 || d.ms < 0 || (d.months === 0 && d.ms === 0)) throw new ConfigError("span", "must be positive");
-    return value;
+    return span;
   }
   if (!isObject(value)) throw new ConfigError("span", "must be a duration (24h) or {start, offset, duration}");
   for (const key of Object.keys(value)) {
@@ -152,7 +159,11 @@ function validateSpan(value: unknown): SpanConfig {
   }
   const span = { start: oneOf("span.start", value.start, SPAN_UNITS) } as SpanConfig & object;
   if (value.offset !== undefined) span.offset = calendarDuration("span.offset", value.offset);
-  if (value.duration !== undefined) span.duration = calendarDuration("span.duration", value.duration);
+  if (value.duration !== undefined) {
+    span.duration = calendarDuration("span.duration", value.duration);
+    const d = parseCalendarDuration(span.duration);
+    if (d.months < 0 || d.ms < 0 || (d.months === 0 && d.ms === 0)) throw new ConfigError("span.duration", "must be positive");
+  }
   return span;
 }
 
@@ -161,7 +172,16 @@ function validateRefresh(path: string, value: unknown): string {
   return duration(path, value);
 }
 
-/** Validates the keys of a data reference (partial for `defaults`). */
+/** The card's refresh: live, manual or a duration of at least MIN_REFRESH. */
+function validateCardRefresh(value: unknown): string {
+  const refresh = validateRefresh("refresh", value);
+  if (refresh !== "live" && refresh !== "manual" && !(parseDuration(refresh) >= MIN_REFRESH)) {
+    throw new ConfigError("refresh", "must be live, manual or at least 1m (each refresh loads all data again)");
+  }
+  return refresh;
+}
+
+/** Validates the keys of a data reference one by one (partial for `defaults`: no ha_entity needed); see checkRef. */
 export function validateRefFields(path: string, value: Record<string, any>, partial: boolean): Partial<DataRef> {
   const out: Partial<DataRef> = {};
   for (const key of Object.keys(value)) {
@@ -196,14 +216,14 @@ export function validateRefFields(path: string, value: Record<string, any>, part
     const func = g.func === undefined ? "avg" : oneOf(`${path}.group.func`, g.func, GROUP_FUNCS);
     if (func !== "raw" && g.every === undefined) throw new ConfigError(`${path}.group.every`, "is required unless func is raw");
     if (g.every !== undefined) {
-      calendarDuration(`${path}.group.every`, g.every);
+      const every = calendarDuration(`${path}.group.every`, g.every);
       try {
-        makeBucketer(g.every, "UTC");
+        makeBucketer(every, "UTC");
       } catch (e) {
         throw new ConfigError(`${path}.group.every`, (e as Error).message);
       }
     }
-    out.group = { func, ...(g.every !== undefined ? { every: String(g.every) } : {}) };
+    out.group = { func, ...(g.every !== undefined ? { every: calendarDuration(`${path}.group.every`, g.every) } : {}) };
   }
   if (value.transform !== undefined) out.transform = evalString(`${path}.transform`, value.transform);
   if (value.offset !== undefined) out.offset = duration(`${path}.offset`, value.offset);
@@ -219,30 +239,38 @@ export function validateRefFields(path: string, value: Record<string, any>, part
     out.service_data = value.service_data;
   }
   if (value.map !== undefined) out.map = evalString(`${path}.map`, value.map);
-  if (value.pivot !== undefined) {
-    out.pivot = oneOf(`${path}.pivot`, value.pivot, PIVOTS);
-    if (!value.group?.every) throw new ConfigError(`${path}.group`, `pivot: ${out.pivot} needs group: {every: …} (the columns, e.g. 1h for day, 1d for week)`);
+  if (value.pivot !== undefined) out.pivot = oneOf(`${path}.pivot`, value.pivot, PIVOTS);
+  return out;
+}
+
+/**
+ * Checks the keys of a reference that depend on each other, with the card's `defaults` merged in: a reference may
+ * take its source or group from there. A key only counts as misplaced when the reference sets it itself, so a default
+ * meant for some references (the refresh of the service ones) does not break the others.
+ */
+export function checkRef(path: string, own: Partial<DataRef>, defaults: Partial<DataRef>): void {
+  const merged = { ...defaults, ...own };
+  const source = merged.source;
+  if (source === "service" && merged.service === undefined) throw new ConfigError(`${path}.service`, "is required for source: service");
+  if ((source === "service" || source === "state") && merged.map === undefined) {
+    throw new ConfigError(`${path}.map`, `is required for source: ${source} ("EVAL:(x) => [[t, y], …]")`);
   }
-  if (!partial) {
-    const source = out.source;
-    if (source === "service" && out.service === undefined) throw new ConfigError(`${path}.service`, "is required for source: service");
-    if ((source === "service" || source === "state") && out.map === undefined) {
-      throw new ConfigError(`${path}.map`, `is required for source: ${source} ("EVAL:(x) => [[t, y], …]")`);
-    }
-    if (out.service !== undefined && source !== "service") throw new ConfigError(`${path}.service`, "only applies to source: service");
-    if (out.map !== undefined && source !== "service" && source !== "state") throw new ConfigError(`${path}.map`, "only applies to source: state or service");
-    if (out.refresh !== undefined && source !== "service") {
-      throw new ConfigError(`${path}.refresh`, "only applies to source: service (the card's refresh covers the other sources)");
-    }
-    // Every open dashboard calls the service; a lower limit keeps a typo like 1s from flooding Home Assistant.
-    if (out.refresh !== undefined && out.refresh !== "live" && out.refresh !== "manual" && parseDuration(out.refresh) < MIN_SERVICE_REFRESH) {
-      throw new ConfigError(`${path}.refresh`, "must be at least 1m for source: service");
-    }
+  if (own.service !== undefined && source !== "service") throw new ConfigError(`${path}.service`, "only applies to source: service");
+  if (own.map !== undefined && source !== "service" && source !== "state") throw new ConfigError(`${path}.map`, "only applies to source: state or service");
+  if (own.refresh !== undefined && source !== "service") {
+    throw new ConfigError(`${path}.refresh`, "only applies to source: service (the card's refresh covers the other sources)");
   }
-  if (out.source === "history" && out.attribute === undefined && value.stat !== undefined) {
+  // Every open dashboard calls the service; a lower limit keeps a typo like 1s from flooding Home Assistant.
+  const refresh = source === "service" ? merged.refresh : undefined;
+  if (refresh !== undefined && refresh !== "live" && refresh !== "manual" && parseDuration(refresh) < MIN_REFRESH) {
+    throw new ConfigError(`${path}.refresh`, "must be at least 1m for source: service");
+  }
+  if (merged.pivot && !merged.group?.every) {
+    throw new ConfigError(`${path}.group`, `pivot: ${merged.pivot} needs group: {every: …} (the columns, e.g. 1h for day, 1d for week)`);
+  }
+  if (source === "history" && merged.attribute === undefined && own.stat !== undefined) {
     throw new ConfigError(`${path}.stat`, "only applies to source: statistics or auto");
   }
-  return out;
 }
 
 export function completeRef(fields: Partial<DataRef>, defaults: Partial<DataRef>): DataRef {
@@ -297,7 +325,7 @@ export function validateConfig(raw: unknown): CardConfig {
   return {
     type: raw.type,
     span: validateSpan(raw.span),
-    refresh: raw.refresh === undefined ? "live" : validateRefresh("refresh", raw.refresh),
+    refresh: raw.refresh === undefined ? "live" : validateCardRefresh(raw.refresh),
     time_zone: raw.time_zone ?? "auto",
     defaults: raw.defaults ? validateRefFields("defaults", raw.defaults, true) : {},
     tap_action: raw.tap_action,

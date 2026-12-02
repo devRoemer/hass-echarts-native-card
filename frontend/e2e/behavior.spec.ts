@@ -251,6 +251,111 @@ test("hold fires hold_action and swallows the click", async ({ page }) => {
   expect(actions).toEqual([{ config: { entity: "sensor.temp_living", hold_action: { action: "navigate", navigation_path: "/energy" } }, action: "hold" }]);
 });
 
+test("a hold acts on the series it started on, like a tap", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, {
+    echarts: {
+      series: [
+        { type: "bar", name: "A", data: { ha_entity: "sensor.temp_living", group: { every: "1h", func: "avg" } } },
+        { type: "bar", name: "B", data: { ha_entity: "sensor.humidity", group: { every: "1h", func: "avg" } } },
+      ],
+    },
+  });
+  await settle(page, index);
+  const bar = await page.evaluate((i) => {
+    const el = (window as any).__mounted[i].el;
+    const box = el.shadowRoot.querySelector("#chart").getBoundingClientRect();
+    const l = el.chart.getModel().getSeriesByIndex(1).getData().getItemLayout(10);
+    return { x: box.x + l.x + l.width / 2, y: box.y + l.y + l.height / 2 };
+  }, index);
+  await page.mouse.move(bar.x, bar.y);
+  await page.mouse.down();
+  await page.clock.runFor(700);
+  await page.mouse.up();
+  await page.clock.runFor(100);
+  expect(await page.evaluate(() => (window as any).__env.actions)).toEqual([{ config: { entity: "sensor.humidity", hold_action: { action: "more-info" } }, action: "hold" }]);
+  // A later hold on an empty part of the chart is the first series again.
+  const box = await plotBox(page, index);
+  await page.mouse.move(box.x + 3, box.y + 3);
+  await page.mouse.down();
+  await page.clock.runFor(700);
+  await page.mouse.up();
+  await page.clock.runFor(100);
+  expect(await page.evaluate(() => (window as any).__env.actions.at(-1).config.entity)).toBe("sensor.temp_living");
+});
+
+test("holding the right mouse button is no hold", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, line("sensor.temp_living"));
+  await settle(page, index);
+  const box = await plotBox(page, index);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down({ button: "right" });
+  await page.clock.runFor(700);
+  await page.mouse.up({ button: "right" });
+  await page.clock.runFor(100);
+  expect(await page.evaluate(() => (window as any).__env.actions)).toEqual([]);
+});
+
+test("another time zone (server or profile) moves aligned spans to its midnight", async ({ page }) => {
+  await openHarness(page, "&tz=server");
+  const { index } = await mount(page, { span: { start: "day" }, echarts: { series: [{ type: "bar", data: { ha_entity: "sensor.temp_outdoor", group: { every: "1h", func: "avg" } } }] } });
+  await settle(page, index);
+  // 12:00 UTC on 28 Nov: today began at midnight Berlin (23:00 UTC the day before).
+  expect((await xWindow(page, index)).min).toBe(Date.parse("2026-11-27T23:00:00Z"));
+  const subscribed = await page.evaluate(() => (window as any).__env.mock.stats.statisticsCalls + (window as any).__env.mock.stats.subscribeCalls);
+  await page.evaluate(() => (window as any).__env.mock.set({ serverTimeZone: "America/New_York" }));
+  await page.clock.runFor(1500);
+  await settle(page, index);
+  expect((await xWindow(page, index)).min).toBe(Date.parse("2026-11-28T05:00:00Z"));
+  // The data was fetched again for the new day.
+  expect(await page.evaluate(() => (window as any).__env.mock.stats.statisticsCalls + (window as any).__env.mock.stats.subscribeCalls)).toBeGreaterThan(subscribed);
+  // Back to the browser's zone in the profile.
+  await page.evaluate(() => (window as any).__env.mock.set({ timeZoneMode: "local" }));
+  await page.clock.runFor(1500);
+  await settle(page, index);
+  const local = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  if (local !== "America/New_York") expect((await xWindow(page, index)).min).not.toBe(Date.parse("2026-11-28T05:00:00Z"));
+});
+
+test("EVAL code sees the entities of a new config at once", async ({ page }) => {
+  await openHarness(page);
+  const config = (entity: string) => ({
+    type: "custom:hass-echarts-native-card",
+    echarts: { yAxis: { axisLabel: { formatter: "EVAL:() => Object.keys(entities).join(',')" } }, series: [{ data: { ha_entity: entity } }] },
+  });
+  const { index } = await mount(page, config("sensor.temp_living"));
+  await settle(page, index);
+  // The new config arrives without a state change (the mock sends no hass meanwhile).
+  const label = await page.evaluate(
+    ([i, c]) => {
+      const el = (window as any).__mounted[i].el;
+      el.setConfig(c);
+      return el.scope && Object.keys(el.scope.entities).join(",");
+    },
+    [index, config("sensor.humidity")] as const,
+  );
+  expect(label).toBe("sensor.humidity");
+});
+
+test("a new height (typed in the editor) applies at once; the masonry size follows it", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, line("sensor.temp_living"));
+  await settle(page, index);
+  const measure = () =>
+    page.evaluate((i) => {
+      const el = (window as any).__mounted[i].el;
+      return { height: el.shadowRoot.querySelector("#chart").clientHeight, size: el.getCardSize() };
+    }, index);
+  expect(await measure()).toEqual({ height: 280, size: 5 });
+  await page.evaluate((i) => (window as any).__mounted[i].el.setConfig({ type: "custom:hass-echarts-native-card", height: 420, echarts: { series: [{ data: { ha_entity: "sensor.temp_living" } }] } }), index);
+  await settle(page, index);
+  expect(await measure()).toEqual({ height: 420, size: 9 });
+  await page.evaluate((i) => (window as any).__mounted[i].el.setConfig({ type: "custom:hass-echarts-native-card", echarts: { series: [{ data: { ha_entity: "sensor.temp_living" } }] } }), index);
+  await settle(page, index);
+  expect(await measure()).toEqual({ height: 280, size: 5 });
+});
+
 test("tap_action none does nothing", async ({ page }) => {
   await openHarness(page);
   const { index } = await mount(page, { tap_action: { action: "none" }, ...line("sensor.temp_living") });
@@ -513,7 +618,7 @@ test("a broken echarts_url shows an error", async ({ page }) => {
   await openHarness(page, "&noecharts=1");
   const { index } = await mount(page, { echarts_url: "/local/missing.js", ...line("sensor.temp_living") });
   for (let i = 0; i < 10; i++) await page.clock.runFor(500);
-  expect(await page.evaluate((i) => (window as any).__mounted[i].el._fatal, index)).toContain("could not load ECharts");
+  expect(await page.evaluate((i) => (window as any).__mounted[i].el._fatal, index)).toBe("Could not load ECharts from /local/missing.js");
 });
 
 test("x labels like HA: times only for a day, dates for a week", async ({ page }) => {
@@ -764,6 +869,44 @@ test.describe("touch", () => {
     expect(await tip()).toBe(false);
     await page.clock.runFor(500);
     expect(await tip()).toBe(false);
+  });
+
+  test("a long press on a series fires the hold action for that series", async ({ page }) => {
+    await openHarness(page);
+    const { index } = await mount(
+      page,
+      {
+        echarts: {
+          series: [
+            { type: "bar", name: "A", data: { ha_entity: "sensor.temp_living", group: { every: "1h", func: "avg" } } },
+            { type: "bar", name: "B", data: { ha_entity: "sensor.humidity", group: { every: "1h", func: "avg" } } },
+          ],
+        },
+      },
+      { width: 360 },
+    );
+    await settle(page, index);
+    const bar = await page.evaluate((i) => {
+      const el = (window as any).__mounted[i].el;
+      const box = el.shadowRoot.querySelector("#chart").getBoundingClientRect();
+      const l = el.chart.getModel().getSeriesByIndex(1).getData().getItemLayout(12);
+      return { x: box.x + l.x + l.width / 2, y: box.y + l.y + l.height / 2 };
+    }, index);
+    await pauseClock(page);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [bar] });
+    await page.clock.runFor(700);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.clock.runFor(100);
+    const fired = await page.evaluate(() => (window as any).__env.actions.map((a: any) => [a.action, a.config.entity]));
+    // Only the hold: the lift after it is no tap.
+    expect(fired).toEqual([["hold", "sensor.humidity"]]);
+    // No text selection or callout on the labels while holding.
+    const style = await page.evaluate((i) => {
+      const s = getComputedStyle((window as any).__mounted[i].el.shadowRoot.querySelector("#chart"));
+      return s.userSelect || (s as any).webkitUserSelect;
+    }, index);
+    expect(style).toBe("none");
   });
 
   test("a long press fires only the hold action", async ({ page }) => {

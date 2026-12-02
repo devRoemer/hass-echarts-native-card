@@ -3,14 +3,21 @@
 import { css, html, LitElement, nothing } from "lit";
 import { CARD_TAG } from "./card";
 import { validateConfig } from "./config";
-import { isRef } from "./refs";
+import { isRef, ITEM_TYPES, seriesType } from "./refs";
 import { hasText, localize, type TextKey } from "./localize";
+import { formatDuration } from "./time";
 import type { HomeAssistant } from "./types";
 
 /** "Draw as" for one time series; area is a line with areaStyle. */
 const SERIES_KINDS = ["line", "area", "bar", "scatter"];
-/** A donut is a pie with an inner radius. */
-const DONUT_RADIUS = ["40%", "65%"];
+/** Span choices: durations back from now, and aligned spans (start:day = {start: day}); any duration can be typed. */
+const SPAN_CHOICES = ["1h", "6h", "24h", "7d", "30d", "start:day", "start:week", "start:month"];
+/** The span field's value for an aligned span the field cannot show (with offset or duration): kept as it is. */
+const SPAN_YAML = "yaml";
+/** Refresh choices; any other duration of at least 1m can be typed. */
+const REFRESH_CHOICES = ["live", "manual", "1m", "5m", "15m", "1h"];
+/** Card options in the form; the rest of the config is left alone. */
+const FORM_KEYS = ["span", "refresh", "time_zone", "height", "tap_action", "hold_action"];
 
 const typeName = (hass: HomeAssistant, type: string) => {
   const key = `type.${type}`;
@@ -39,31 +46,23 @@ function kindOptions(hass: HomeAssistant, kinds: string[], current: string | und
 }
 
 /**
- * The title when it is plain text (not a live value), and for a pie whether it is a donut. ECharts has no chart type
- * of its own: each series has its type ("Draw as").
+ * The title, when it is plain text (not a live value). Only fields every chart has: ECharts has no chart type of its
+ * own (each series has its type, "Draw as"), and what only some charts have (a donut) is left to YAML.
  */
-function chartSchema(withTitle: boolean, round: boolean) {
-  return [...(withTitle ? [{ name: "title", selector: { text: {} } }] : []), ...(round ? [{ name: "donut", selector: { boolean: {} } }] : [])];
+function chartSchema(withTitle: boolean) {
+  return withTitle ? [{ name: "title", selector: { text: {} } }] : [];
 }
 
 const MDI_DELETE = "M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z";
+const MDI_CLOSE = "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
 
-function seriesSchema(round: boolean, multiple: boolean, typeOptions: { value: string; label: string }[] = []) {
+/** A row of the list: the entity, then name, how to draw it (time series only) and color. */
+function seriesSchema(items: boolean, multiple: boolean, typeOptions: { value: string; label: string }[] = []) {
   const entity = { name: "entity", required: true, selector: { entity: multiple ? { multiple: true } : {} } };
+  const name = { name: "name", selector: { text: {} } };
   const color = { name: "color", selector: { color_rgb: {} } };
-  if (round) return [entity, color];
-  return [
-    entity,
-    {
-      type: "grid",
-      name: "",
-      schema: [
-        { name: "name", selector: { text: {} } },
-        { name: "type", selector: { select: { mode: "dropdown", options: typeOptions } } },
-        color,
-      ],
-    },
-  ];
+  const type = { name: "type", selector: { select: { mode: "dropdown", options: typeOptions } } };
+  return [entity, { type: "grid", name: "", schema: items ? [name, color] : [name, type, color] }];
 }
 
 const SERIES_LABELS: Record<string, TextKey> = { entity: "series.entity", name: "series.name", type: "series.type", color: "series.color" };
@@ -99,27 +98,89 @@ interface SeriesRow {
   entry: Record<string, any>;
 }
 
-/** Card options; a time zone set in YAML (an IANA name) gets its own entry, so the field never shows a raw value. */
-function optionsSchema(hass: HomeAssistant, timeZone: string | undefined) {
+/** The span field's value: a duration, start:<unit> for a plain aligned span, SPAN_YAML for any other. */
+export function spanValue(span: unknown): string | undefined {
+  if (span === undefined) return "24h";
+  // A plain number in YAML is milliseconds: shown as a duration (86400000 → 1d), so writing the field back stays valid.
+  if (typeof span === "number" && Number.isFinite(span)) return formatDuration(span);
+  if (typeof span === "string") return span;
+  if (span && typeof span === "object") {
+    const keys = Object.keys(span);
+    const start = (span as { start?: unknown }).start;
+    return keys.length === 1 && typeof start === "string" ? `start:${start}` : SPAN_YAML;
+  }
+  return undefined;
+}
+
+/** The choices of the span field; the current value gets its own entry when it is none of them. */
+function spanOptions(hass: HomeAssistant, current: string | undefined) {
+  const label = (value: string) => {
+    if (value === SPAN_YAML) return localize(hass, "span.yaml");
+    if (value.startsWith("start:")) {
+      const unit = value.slice(6);
+      return hasText(`span.start.${unit}`) ? localize(hass, `span.start.${unit}` as TextKey) : value;
+    }
+    return localize(hass, "span.last", { d: value });
+  };
+  const values = [...SPAN_CHOICES];
+  if (current !== undefined && !values.includes(current)) values.push(current);
+  return values.map((value) => ({ value, label: label(value) }));
+}
+
+/**
+ * The refresh field's value. A plain number in YAML is milliseconds; the field shows it as a duration (300000 → 5m),
+ * so writing the field back keeps a valid value.
+ */
+export function refreshValue(refresh: unknown): string {
+  if (refresh === undefined) return "live";
+  return typeof refresh === "number" && Number.isFinite(refresh) ? formatDuration(refresh) : String(refresh);
+}
+
+/** The choices of the refresh field; a duration set in YAML gets its own entry. */
+function refreshOptions(hass: HomeAssistant, current: string) {
+  const label = (value: string) =>
+    value === "live" ? localize(hass, "refresh.live") : value === "manual" ? localize(hass, "refresh.manual") : localize(hass, "refresh.every", { d: value });
+  const values = [...REFRESH_CHOICES];
+  if (!values.includes(current)) values.push(current);
+  return values.map((value) => ({ value, label: label(value) }));
+}
+
+/**
+ * Card options every chart has; a time zone set in YAML (an IANA name) gets its own entry, so the field never shows
+ * a raw value. Tap and hold like HA's own cards, under "Interactions".
+ */
+function optionsSchema(hass: HomeAssistant, config: Record<string, any>) {
+  const timeZone = config.time_zone;
   const zones = (["auto", "local", "server"] as const).map((value) => ({ value, label: localize(hass, `time_zone.${value}`) }));
   const options: { value: string; label: string }[] = [...zones];
   if (timeZone && !["auto", "local", "server"].includes(timeZone)) options.push({ value: timeZone, label: timeZone });
   return [
-    { name: "span", selector: { text: {} } },
-    { name: "refresh", selector: { text: {} } },
+    { name: "span", selector: { select: { mode: "dropdown", custom_value: true, options: spanOptions(hass, spanValue(config.span)) } } },
+    { name: "refresh", selector: { select: { mode: "dropdown", custom_value: true, options: refreshOptions(hass, refreshValue(config.refresh)) } } },
+    { name: "time_zone", selector: { select: { mode: "dropdown", options } } },
+    { name: "height", selector: { number: { min: 50, step: 10, mode: "box", unit_of_measurement: "px" } } },
     {
-      name: "time_zone",
-      selector: {
-        select: {
-          mode: "dropdown",
-          options,
-        },
-      },
+      name: "interactions",
+      type: "expandable",
+      flatten: true,
+      schema: [
+        { name: "tap_action", selector: { ui_action: { default_action: "more-info" } } },
+        { name: "hold_action", selector: { ui_action: { default_action: "more-info" } } },
+      ],
     },
   ];
 }
 
-const LABELS: Record<string, TextKey> = { span: "option.span", refresh: "option.refresh", time_zone: "option.time_zone" };
+const LABELS: Record<string, TextKey> = {
+  span: "option.span",
+  refresh: "option.refresh",
+  time_zone: "option.time_zone",
+  height: "option.height",
+  interactions: "option.interactions",
+  tap_action: "option.tap_action",
+  hold_action: "option.hold_action",
+};
+const HELPERS: Record<string, TextKey> = { span: "option.span.helper", refresh: "option.refresh.helper", height: "option.height.helper" };
 
 export class HassEChartsNativeCardEditor extends LitElement {
   static override properties = {
@@ -134,15 +195,17 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   /** ha-yaml-editor takes its value once; re-feeding it on every change would reset the cursor. */
   private initialOptions?: Record<string, any>;
+  /** The echarts block the editor last sent or showed: a config coming back with another one was changed elsewhere. */
+  private knownOptions?: string;
 
   private get series(): any[] {
     const series = this._config.echarts?.series;
     return Array.isArray(series) ? series : series && typeof series === "object" ? [series] : [];
   }
 
-  /** A pie: its slices are the rows, one data reference each. */
-  private get round(): boolean {
-    return this.series[0]?.type === "pie";
+  /** A chart of values (pie, gauge, funnel): the items of its first series are the rows, one data reference each. */
+  private get items(): boolean {
+    return this.series.length > 0 && ITEM_TYPES.includes(seriesType(this.series[0]));
   }
 
   /** How a new series is drawn: like the others when they are all drawn the same way, else as a line. */
@@ -152,28 +215,17 @@ export class HassEChartsNativeCardEditor extends LitElement {
     return kinds.size === 1 && SERIES_KINDS.includes(kind) ? kind : "line";
   }
 
-  /** A pie with an inner radius. */
-  private get donut(): boolean {
-    return this.round && Array.isArray(this.series[0].radius);
-  }
-
   /** echarts.title.text when it is plain text (or not set); undefined for a live value ({ha_entity}) or EVAL. */
   private get titleText(): string | undefined {
     const text = this._config.echarts?.title?.text;
     return text === undefined ? "" : typeof text === "string" && !text.startsWith("EVAL:") ? text : undefined;
   }
 
-  /** Writes echarts.title.text and, for a pie, its radius (donut or not). Empty parts go away. */
+  /** Writes echarts.title.text; an empty title goes away. */
   private chartChanged(ev: CustomEvent): void {
     ev.stopPropagation();
     const value = ev.detail.value ?? {};
     const options = { ...(this._config.echarts ?? {}) };
-    if (this.round && value.donut !== undefined && !!value.donut !== this.donut) {
-      const pie = { ...this.series[0] };
-      if (value.donut) pie.radius = DONUT_RADIUS;
-      else delete pie.radius;
-      options.series = [pie, ...this.series.slice(1)];
-    }
     if (this.titleText !== undefined && (value.title ?? "") !== this.titleText) {
       const { text: _old, ...title } = options.title ?? {};
       if (value.title) title.text = value.title;
@@ -184,9 +236,9 @@ export class HassEChartsNativeCardEditor extends LitElement {
   }
 
   private get rows(): SeriesRow[] {
-    if (this.round) {
+    if (this.items) {
       const data = this.series[0].data;
-      // A slice is the reference itself, or {value: reference, itemStyle, …} once it has a color of its own.
+      // An item is the reference itself, or {value: reference, name, itemStyle, …} once it has a name or color of its own.
       return (Array.isArray(data) ? data : []).map((entry, index) => ({
         index,
         ref: isRef(entry) ? entry : isRef(entry?.value) ? entry.value : undefined,
@@ -201,34 +253,51 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   setConfig(config: Record<string, any>): void {
     this._config = config;
-    this.initialOptions ??= config.echarts ?? {};
+    const options = config.echarts ?? {};
+    const known = JSON.stringify(options);
+    if (this.initialOptions === undefined) this.initialOptions = options;
+    else if (known !== this.knownOptions) {
+      // Changed outside this editor (HA's code editor, undo): the YAML field shows it, else typing there would bring
+      // back the old block. The editor's own changes come back unchanged and leave the field (and its cursor) alone.
+      const yaml = this.renderRoot?.querySelector("ha-yaml-editor") as any;
+      if (yaml?.setValue) yaml.setValue(options);
+      else this.initialOptions = options;
+    }
+    this.knownOptions = known;
   }
 
   private get formData(): Record<string, unknown> {
-    const span = typeof this._config.span === "string" ? this._config.span : undefined;
-    return { span: span ?? (this._config.span ? undefined : "24h"), refresh: this._config.refresh ?? "live", time_zone: this._config.time_zone ?? "auto" };
+    const c = this._config;
+    return {
+      span: spanValue(c.span),
+      refresh: refreshValue(c.refresh),
+      time_zone: c.time_zone ?? "auto",
+      height: c.height,
+      tap_action: c.tap_action,
+      hold_action: c.hold_action,
+    };
   }
 
   protected override render() {
     if (!this.hass || !this._config) return nothing;
-    // Hidden when there is nothing to edit there (a live title, no pie).
-    const chart = chartSchema(this.titleText !== undefined, this.round);
+    // Hidden when there is nothing to edit there (a live title).
+    const chart = chartSchema(this.titleText !== undefined);
     return html`
       <ha-form
         .hass=${this.hass}
         .data=${this.formData}
-        .schema=${optionsSchema(this.hass, this._config.time_zone)}
+        .schema=${optionsSchema(this.hass, this._config)}
         .computeLabel=${(s: { name: string }) => (LABELS[s.name] ? localize(this.hass, LABELS[s.name]) : s.name)}
-        .computeHelper=${(s: { name: string }) => (s.name === "span" ? localize(this.hass, "option.span.helper") : undefined)}
+        .computeHelper=${(s: { name: string }) => (HELPERS[s.name] ? localize(this.hass, HELPERS[s.name]) : undefined)}
         @value-changed=${this.formChanged}
       ></ha-form>
       <ha-form
         class="chart"
         ?hidden=${!chart.length}
         .hass=${this.hass}
-        .data=${{ title: this.titleText ?? "", donut: this.donut }}
+        .data=${{ title: this.titleText ?? "" }}
         .schema=${chart}
-        .computeLabel=${(s: { name: string }) => localize(this.hass, s.name === "title" ? "editor.title" : "editor.donut")}
+        .computeLabel=${() => localize(this.hass, "editor.title")}
         @value-changed=${this.chartChanged}
       ></ha-form>
       <div class="series">
@@ -259,16 +328,20 @@ export class HassEChartsNativeCardEditor extends LitElement {
         ? localize(this.hass, "series.color_other", { value: shown.length > 40 ? `${shown.slice(0, 39)}…` : shown })
         : undefined;
     const kind = seriesKind(row.entry);
-    const data = { entity: row.ref.ha_entity, name: row.entry.name ?? "", type: kind, ...(color ? { color } : {}) };
+    const name = typeof row.entry.name === "string" ? row.entry.name : "";
+    const data = { entity: row.ref.ha_entity, name, ...(this.items ? {} : { type: kind }), ...(color ? { color } : {}) };
     return html`<div class="row">
       <ha-form
         .hass=${this.hass}
         .data=${data}
-        .schema=${seriesSchema(this.round, multiple, kindOptions(this.hass, SERIES_KINDS, kind))}
+        .schema=${seriesSchema(this.items, multiple, kindOptions(this.hass, SERIES_KINDS, kind))}
         .computeLabel=${(s: { name: string }) => (SERIES_LABELS[s.name] ? localize(this.hass, SERIES_LABELS[s.name]) : s.name)}
         .computeHelper=${(s: { name: string }) => (s.name === "color" ? otherColor : undefined)}
         @value-changed=${(ev: CustomEvent) => this.seriesChanged(row, ev)}
       ></ha-form>
+      ${color
+        ? html`<ha-icon-button class="reset-color" .label=${localize(this.hass, "series.color_reset")} .path=${MDI_CLOSE} @click=${() => this.resetColor(row)}></ha-icon-button>`
+        : nothing}
       ${this.removeButton(row.index)}
     </div>`;
   }
@@ -277,7 +350,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
     return html`<ha-icon-button class="remove" .label=${localize(this.hass, "series.remove")} .path=${MDI_DELETE} @click=${() => this.removeRow(index)}></ha-icon-button>`;
   }
 
-  /** Writes the picker values into the series (or the pie slice): the entity into its data reference (other keys stay). */
+  /** Writes the picker values into the series (or the item): the entity into its data reference (other keys stay). */
   private seriesChanged(row: SeriesRow, ev: CustomEvent): void {
     ev.stopPropagation();
     const value = ev.detail.value as { entity?: string | string[]; name?: string; type?: string; color?: number[] };
@@ -287,14 +360,14 @@ export class HassEChartsNativeCardEditor extends LitElement {
     const before = row.entry.itemStyle?.color;
     const same = value.color && JSON.stringify(hexToRgb(before)) === JSON.stringify(value.color.map(Math.round));
     const color = value.color && !same ? rgbToHex(value.color) : undefined;
-    if (this.round) {
-      // A color goes into itemStyle, which a reference cannot hold: the slice becomes {value: reference, itemStyle}.
-      const wrapped = !isRef(row.entry);
-      const own: Record<string, any> = wrapped ? { ...row.entry, value: ref } : { value: ref };
-      const item = color ? { ...own, itemStyle: { ...(own.itemStyle ?? {}), color } } : wrapped ? own : ref;
-      const data = [...this.series[0].data];
-      data[row.index] = item;
-      this.setRows(data);
+    if (this.items) {
+      // A name or color goes next to the reference, which cannot hold them: the item becomes {value: reference, …}.
+      const bare = isRef(row.entry);
+      const own: Record<string, any> = bare ? { value: ref } : { ...row.entry, value: ref };
+      if (value.name) own.name = value.name;
+      else delete own.name;
+      if (color) own.itemStyle = { ...(own.itemStyle ?? {}), color };
+      this.setItem(row.index, own);
       return;
     }
     let entry: Record<string, any> = { ...row.entry, data: ref };
@@ -303,6 +376,26 @@ export class HassEChartsNativeCardEditor extends LitElement {
     else delete entry.name;
     if (value.type && value.type !== seriesKind(row.entry)) entry = withKind(entry, value.type);
     this.setRows(this.series.map((s, i) => (i === row.index ? entry : s)));
+  }
+
+  /**
+   * Back to the default color. Only offered for a color the picker shows: one it cannot show (var(), EVAL) is set in
+   * YAML and stays as written.
+   */
+  private resetColor(row: SeriesRow): void {
+    if (!hexToRgb(row.entry.itemStyle?.color)) return;
+    const { color: _color, ...itemStyle } = row.entry.itemStyle;
+    const entry: Record<string, any> = { ...row.entry, itemStyle };
+    if (!Object.keys(itemStyle).length) delete entry.itemStyle;
+    if (this.items) this.setItem(row.index, entry);
+    else this.setRows(this.series.map((s, i) => (i === row.index ? entry : s)));
+  }
+
+  /** Writes one item of a chart of values; an item left with nothing but its reference is the reference again. */
+  private setItem(index: number, item: Record<string, any>): void {
+    const data = [...this.series[0].data];
+    data[index] = Object.keys(item).length === 1 && isRef(item.value) ? item.value : item;
+    this.setRows(data);
   }
 
   /** Like HA's own editors: picking an entity in the empty picker below the list adds a series for it. */
@@ -316,7 +409,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   private addRow(entity: string): void {
     const ref = { ha_entity: entity };
-    if (this.round) {
+    if (this.items) {
       this.setRows([...(Array.isArray(this.series[0].data) ? this.series[0].data : []), ref]);
       return;
     }
@@ -326,14 +419,14 @@ export class HassEChartsNativeCardEditor extends LitElement {
   }
 
   private removeRow(index: number): void {
-    const rows = this.round ? [...this.series[0].data] : [...this.series];
+    const rows = this.items ? [...this.series[0].data] : [...this.series];
     rows.splice(index, 1);
     this.setRows(rows);
   }
 
-  /** The new series list, or the new slices of a pie. */
+  /** The new series list, or the new items of a chart of values. */
   private setRows(rows: unknown[]): void {
-    const series = this.round ? [{ ...this.series[0], data: rows }, ...this.series.slice(1)] : rows;
+    const series = this.items ? [{ ...this.series[0], data: rows }, ...this.series.slice(1)] : rows;
     this.setOptions({ ...(this._config.echarts ?? {}), series });
   }
 
@@ -347,13 +440,20 @@ export class HassEChartsNativeCardEditor extends LitElement {
     ev.stopPropagation();
     const value = ev.detail.value as Record<string, unknown>;
     const next = { ...this._config };
-    for (const key of ["span", "refresh", "time_zone"]) {
+    for (const key of FORM_KEYS) {
       const v = value[key];
-      // The form cannot show aligned spans ({start: day}); an empty field must not delete them.
-      if (key === "span" && v === undefined && typeof this._config.span === "object") continue;
+      if (key === "span") {
+        // An aligned span with offset or duration stays as it is; start:day is {start: day}.
+        if (v === SPAN_YAML) continue;
+        if (typeof v === "string" && v.startsWith("start:")) {
+          next.span = { start: v.slice(6) };
+          continue;
+        }
+      }
       if (v === undefined || v === "") delete next[key];
       else next[key] = v;
     }
+    if (next.span === "24h") delete next.span;
     if (next.refresh === "live") delete next.refresh;
     if (next.time_zone === "auto") delete next.time_zone;
     this.emit(next);
@@ -374,6 +474,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
       this._error = (e as Error).message;
     }
     this._config = config;
+    this.knownOptions = JSON.stringify(config.echarts ?? {});
     this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
   }
 
@@ -404,6 +505,9 @@ export class HassEChartsNativeCardEditor extends LitElement {
     }
     .note {
       padding: 12px 0;
+      color: var(--secondary-text-color);
+    }
+    .reset-color {
       color: var(--secondary-text-color);
     }
     .add {

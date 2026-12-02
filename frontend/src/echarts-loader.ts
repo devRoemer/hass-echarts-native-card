@@ -35,7 +35,7 @@ function injectScript(url: string): Promise<void> {
     script.src = url;
     script.async = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error(`could not load ECharts from ${url}`));
+    script.onerror = () => reject(new EChartsLoadError("load_failed", `could not load ECharts from ${url}`, url));
     document.head.appendChild(script);
   });
 }
@@ -57,7 +57,7 @@ async function loadScriptKeepingGlobal(url: string): Promise<any> {
 /** Loading failed in a way the card explains in the HA language. */
 export class EChartsLoadError extends Error {
   constructor(
-    readonly code: "missing" | "not_defined",
+    readonly code: "missing" | "not_defined" | "load_failed",
     message: string,
     readonly url?: string,
   ) {
@@ -67,9 +67,7 @@ export class EChartsLoadError extends Error {
 
 export interface LoadResult {
   echarts: any;
-  /** Set when this card asked for a different URL than the one already loaded. */
-  warning?: string;
-  /** The same as data for a translated message: this card's echarts_url and where ECharts came from. */
+  /** Set when this card asked for a different URL than the one already loaded: its echarts_url and where ECharts came from. */
   ignored?: { url: string; loaded: string };
 }
 
@@ -96,9 +94,6 @@ export async function loadECharts(echartsUrl?: string): Promise<LoadResult> {
     }
   }
   const echarts = await loading;
-  const warning =
-    echartsUrl && loadedFrom !== "page" && loadedFrom !== echartsUrl
-      ? `echarts_url ${echartsUrl} ignored: ECharts was already loaded from ${loadedFrom} (one version per page)`
-      : undefined;
-  return { echarts, warning, ignored: warning ? { url: echartsUrl!, loaded: loadedFrom! } : undefined };
+  const ignored = echartsUrl && loadedFrom !== "page" && loadedFrom !== echartsUrl ? { url: echartsUrl, loaded: loadedFrom! } : undefined;
+  return { echarts, ignored };
 }
