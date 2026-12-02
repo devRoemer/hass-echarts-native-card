@@ -101,7 +101,9 @@ interface SeriesRow {
 /** The span field's value: a duration, start:<unit> for a plain aligned span, SPAN_YAML for any other. */
 export function spanValue(span: unknown): string | undefined {
   if (span === undefined) return "24h";
-  if (typeof span === "string" || typeof span === "number") return String(span);
+  // A plain number in YAML is milliseconds: shown as a duration (86400000 → 1d), so writing the field back stays valid.
+  if (typeof span === "number" && Number.isFinite(span)) return formatDuration(span);
+  if (typeof span === "string") return span;
   if (span && typeof span === "object") {
     const keys = Object.keys(span);
     const start = (span as { start?: unknown }).start;

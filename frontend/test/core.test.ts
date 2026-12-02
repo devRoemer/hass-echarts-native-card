@@ -243,7 +243,10 @@ describe("validation errors name the key", () => {
   const cases: [Record<string, unknown>, RegExp][] = [
     [{ ...base, echarts: [] }, /echarts: must be an object/],
     [{ ...base, span: "-1h" }, /span: must be positive/],
-    [{ ...base, span: 5 }, /span: must be a duration/],
+    [{ ...base, span: true }, /span: must be a duration/],
+    [{ ...base, span: 0 }, /span: must be positive/],
+    [{ ...base, span: "24" }, /span: invalid duration "24": add a unit, e.g. 24h or 24d/],
+    [{ ...base, span: 86_400_000 }, /^(?!)/],
     [{ ...base, span: { start: "day", foo: 1 } }, /span.foo: unknown key/],
     [{ ...base, refresh: "sometimes" }, /refresh: invalid duration/],
     [{ ...base, time_zone: "Mars/Olympus" }, /time_zone: unknown time zone/],
@@ -563,6 +566,8 @@ describe("calendar months and years", () => {
     expect(() => validateConfig({ ...base, span: { start: "month", offset: "-12mo", duration: "13mo" } })).not.toThrow();
     expect(() => validateConfig({ ...base, defaults: { group: { every: "1mo", func: "last" } } })).not.toThrow();
     expect(() => validateConfig({ ...base, span: "-1mo" })).toThrow(/span: must be positive/);
+    // A plain number is milliseconds, like the other durations.
+    expect(validateConfig({ ...base, span: 86_400_000 }).span).toBe("86400000ms");
     expect(() => validateConfig({ ...base, refresh: "1mo" })).toThrow(/only work in span and group.every/);
     expect(() => validateConfig({ ...base, defaults: { offset: "-1mo" } })).toThrow(/only work in span and group.every/);
     expect(() => validateConfig({ ...base, defaults: { group: { every: "1mo2d", func: "last" } } })).toThrow(/whole months or years only/);

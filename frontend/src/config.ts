@@ -146,10 +146,12 @@ function evalString(path: string, value: unknown): string {
 
 function validateSpan(value: unknown): SpanConfig {
   if (value === undefined) return "24h";
-  if (typeof value === "string") {
-    const d = parseCalendarDuration(calendarDuration("span", value));
+  if (typeof value === "string" || typeof value === "number") {
+    // A plain number is milliseconds, like every other duration.
+    const span = calendarDuration("span", value);
+    const d = parseCalendarDuration(span);
     if (d.months < 0 || d.ms < 0 || (d.months === 0 && d.ms === 0)) throw new ConfigError("span", "must be positive");
-    return value;
+    return span;
   }
   if (!isObject(value)) throw new ConfigError("span", "must be a duration (24h) or {start, offset, duration}");
   for (const key of Object.keys(value)) {

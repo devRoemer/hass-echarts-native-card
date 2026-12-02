@@ -215,6 +215,12 @@ describe("editor", () => {
     yaml.el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...yaml.el.formData, refresh: "manual" } } }));
     expect(yaml.events.at(-1).span).toEqual(aligned);
     expect(spanValue({ start: "year" })).toBe("start:year");
+    // A plain number in YAML (milliseconds) shows as a duration and is written back valid.
+    const ms = await editor({ type: "x", span: 86_400_000, echarts: {} });
+    expect(ms.el.formData.span).toBe("1d");
+    ms.el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...ms.el.formData, refresh: "manual" } } }));
+    expect(ms.events.at(-1).span).toBe("1d");
+    expect(ms.el._error).toBeUndefined();
     expect(spanValue(undefined)).toBe("24h");
   });
 

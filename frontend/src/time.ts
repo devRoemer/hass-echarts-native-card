@@ -46,7 +46,10 @@ export function parseCalendarDuration(input: string | number): CalendarDuration 
   if (typeof input === "number") return { months: 0, ms: input };
   const text = input.trim();
   const match = /^([+-])?((?:\d+(?:\.\d+)?(?:ms|mo|s|m|h|d|w|y))+)$/.exec(text);
-  if (!match) throw new Error(`invalid duration "${input}" (use e.g. 24h, 7d, 1mo, 1y)`);
+  if (!match) {
+    if (/^[+-]?\d+(\.\d+)?$/.test(text)) throw new Error(`invalid duration "${input}": add a unit, e.g. ${text}h or ${text}d`);
+    throw new Error(`invalid duration "${input}" (use e.g. 24h, 7d, 1mo, 1y)`);
+  }
   let months = 0;
   let ms = 0;
   for (const part of match[2].matchAll(/(\d+(?:\.\d+)?)(ms|mo|s|m|h|d|w|y)/g)) {
