@@ -131,6 +131,16 @@ describe("ZoomWindow", () => {
     expect(changed).toEqual([]);
   });
 
+  it("a request for history before the span that never answers stops counting as busy", async () => {
+    // The fake connection subscribes but never sends history.
+    const { zoom } = setup({ series: [{ data: { ha_entity: "sensor.e", source: "history" } }] });
+    zoom.move({ min: SPAN.start - 6 * H, max: SPAN.start + 6 * H });
+    await vi.advanceTimersByTimeAsync(ZOOM_SETTLE);
+    expect(zoom.busy).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(zoom.busy).toBe(false);
+  });
+
   it("a new span loads the padding before it again", async () => {
     const { zoom, hass } = setup(statistics);
     zoom.restart();

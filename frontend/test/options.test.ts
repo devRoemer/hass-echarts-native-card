@@ -229,6 +229,12 @@ describe("value formatting", () => {
     expect(options.yAxis[0].axisLabel.formatter(20)).toBe("20,0 °C");
     expect(options.yAxis[1].axisLabel.formatter(50)).toBe("50 %");
   });
+  it("bars of a category axis label their value axis with the unit of their entities", () => {
+    const bars = { xAxis: { type: "category", data: ["a", "b"] }, series: [{ type: "bar", data: [{ ha_entity: "sensor.t" }, { ha_entity: "sensor.t" }] }] };
+    expect(build(bars).options.yAxis.axisLabel.formatter(20)).toBe("20,0 °C");
+    const mixed = { ...bars, series: [{ type: "bar", data: [{ ha_entity: "sensor.t" }, { ha_entity: "sensor.h" }] }] };
+    expect(build(mixed).options.yAxis.axisLabel.formatter(5)).toBe("5");
+  });
   it("mixed units on one axis: numbers only", () => {
     expect(build({ series: [{ data: { ha_entity: "sensor.t" } }, { data: { ha_entity: "sensor.h" } }] }).options.yAxis.axisLabel.formatter(5)).toBe("5");
   });

@@ -25,7 +25,7 @@ describe("loadECharts", () => {
     (window as any).echarts = lib;
     const { loadECharts } = await import("../src/echarts-loader");
     expect((await loadECharts()).echarts).toBe(lib);
-    expect((await loadECharts("/local/x.js")).warning).toBeUndefined();
+    expect((await loadECharts("/local/x.js")).ignored).toBeUndefined();
   });
 
   it("echarts_url wins over an ECharts another card put on the page, which stays in place", async () => {
@@ -55,7 +55,6 @@ describe("loadECharts", () => {
     script.dispatchEvent(new Event("load"));
     await first;
     const second = await loadECharts("/local/b.js");
-    expect(second.warning).toContain("echarts_url /local/b.js ignored");
     expect(second.ignored).toEqual({ url: "/local/b.js", loaded: "/local/a.js" });
     expect(scripts).toHaveLength(1);
   });
@@ -99,6 +98,38 @@ describe("editor", () => {
     expect(events.at(-1)).toEqual({ type: "custom:hass-echarts-native-card", span: "7d", echarts: { series: [] } });
     el.formChanged(new CustomEvent("value-changed", { detail: { value: { span: "", refresh: "5m", time_zone: "server" } } }));
     expect(events.at(-1)).toEqual({ type: "custom:hass-echarts-native-card", refresh: "5m", time_zone: "server", echarts: { series: [] } });
+  });
+
+  it("has the options every chart has: height and tap/hold actions, refresh as choices or a typed duration", async () => {
+    const { el, events } = await editor({ type: "x", refresh: "30m", echarts: {} });
+    const form = el.shadowRoot.querySelector("ha-form");
+    expect(form.schema.map((f: any) => f.name)).toEqual(["span", "refresh", "time_zone", "height", "interactions"]);
+    const interactions = form.schema[4];
+    expect(interactions).toMatchObject({ type: "expandable", flatten: true });
+    expect(interactions.schema.map((f: any) => [f.name, f.selector])).toEqual([
+      ["tap_action", { ui_action: { default_action: "more-info" } }],
+      ["hold_action", { ui_action: { default_action: "more-info" } }],
+    ]);
+    const refresh = form.schema[1].selector.select;
+    expect(refresh.custom_value).toBe(true);
+    // The duration set in YAML is one of the choices, so the field shows it.
+    expect(refresh.options.map((o: any) => o.value)).toEqual(["live", "manual", "1m", "5m", "15m", "1h", "30m"]);
+    expect(refresh.options[0].label).toBe("Live (with every new value)");
+    expect(refresh.options[3].label).toBe("Every 5m");
+    expect(form.computeLabel({ name: "interactions" })).toBe("Interactions");
+    expect(form.computeHelper({ name: "height" })).toContain("sections view");
+    expect(form.computeHelper({ name: "refresh" })).toContain("at least 1m");
+
+    const action = { action: "navigate", navigation_path: "/energy" };
+    el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, height: 320, tap_action: action } } }));
+    expect(events.at(-1)).toEqual({ type: "x", refresh: "30m", height: 320, tap_action: action, echarts: {} });
+    el.setConfig(events.at(-1));
+    expect(el.formData).toMatchObject({ height: 320, tap_action: action, hold_action: undefined });
+    el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, height: undefined, tap_action: undefined } } }));
+    expect(events.at(-1)).toEqual({ type: "x", refresh: "30m", echarts: {} });
+    // A refresh below 1m is shown as an error, like the card would.
+    el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, refresh: "10s" } } }));
+    expect(el._error).toContain("at least 1m");
   });
 
   it("keeps an aligned span object the form cannot show", async () => {
@@ -165,7 +196,14 @@ describe("editor", () => {
     const form = el.shadowRoot.querySelector(".row ha-form");
     expect(form.schema).toEqual([
       { name: "entity", required: true, selector: { entity: { multiple: true } } },
-      { name: "color", selector: { color_rgb: {} } },
+      {
+        type: "grid",
+        name: "",
+        schema: [
+          { name: "name", selector: { text: {} } },
+          { name: "color", selector: { color_rgb: {} } },
+        ],
+      },
     ]);
     form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: ["sensor.a", "sensor.c"] } } }));
     expect(events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: ["sensor.a", "sensor.c"], combine: "sum" }]);
@@ -203,11 +241,11 @@ describe("editor", () => {
     expect(localize(undefined, "series.no_ref", { n: 3 })).toBe("Series 3: no ha_entity – edit it in YAML below.");
   });
 
-  it("has no chart type of its own: each series has its type, a pie a donut switch", async () => {
+  it("has no chart type of its own: each series has its type, nothing only some charts have", async () => {
     const { el, events } = await editor({ type: "x", echarts: { series: [{ smooth: true, data: { ha_entity: "sensor.a" } }, { type: "bar", data: { ha_entity: "sensor.b" } }] } });
     const form = el.shadowRoot.querySelector("ha-form.chart");
     expect(form.schema.map((f: any) => f.name)).toEqual(["title"]);
-    expect(form.data).toEqual({ title: "", donut: false });
+    expect(form.data).toEqual({ title: "" });
     // Mixed series: a new one is a line; all drawn alike: a new one is drawn like them.
     el.addRow("sensor.c");
     expect(events.at(-1).echarts.series[2]).toEqual({ type: "line", data: { ha_entity: "sensor.c" } });
@@ -217,21 +255,35 @@ describe("editor", () => {
     const odd = await editor({ type: "x", echarts: { series: [{ type: "heatmap", data: { ha_entity: "sensor.a", group: { every: "1h", func: "avg" }, pivot: "day" } }] } });
     odd.el.addRow("sensor.b");
     expect(odd.events.at(-1).echarts.series[1]).toEqual({ type: "line", data: { ha_entity: "sensor.b" } });
-
-    const round = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [{ ha_entity: "sensor.a" }] }] } });
-    const roundForm = round.el.shadowRoot.querySelector("ha-form.chart");
-    expect(roundForm.schema).toEqual([{ name: "title", selector: { text: {} } }, { name: "donut", selector: { boolean: {} } }]);
-    expect(roundForm.computeLabel({ name: "donut" })).toBe("Ring (donut)");
-    roundForm.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { title: "", donut: true } } }));
+    // A pie has the same fields as any chart: no donut switch (radius is YAML), and its radius stays as written.
+    const round = await editor({ type: "x", echarts: { series: [{ type: "pie", radius: ["40%", "65%"], data: [{ ha_entity: "sensor.a" }] }] } });
+    expect(round.el.shadowRoot.querySelector("ha-form.chart").schema.map((f: any) => f.name)).toEqual(["title"]);
+    round.el.addRow("sensor.b");
     expect(round.events.at(-1).echarts.series[0].radius).toEqual(["40%", "65%"]);
-    round.el.setConfig(round.events.at(-1));
-    await round.el.updateComplete;
-    expect(round.el.shadowRoot.querySelector("ha-form.chart").data.donut).toBe(true);
-    const n = round.events.length;
-    round.el.chartChanged(new CustomEvent("value-changed", { detail: { value: { title: "", donut: true } } }));
-    expect(round.events).toHaveLength(n);
-    round.el.chartChanged(new CustomEvent("value-changed", { detail: { value: { title: "", donut: false } } }));
-    expect(round.events.at(-1).echarts.series[0].radius).toBeUndefined();
+  });
+
+  it("edits the items of gauges and funnels like pie slices, with a name of their own", async () => {
+    const { el, events } = await editor({ type: "x", echarts: { series: [{ type: "gauge", min: 0, max: 100, data: [{ ha_entity: "sensor.a" }] }] } });
+    const rows = el.shadowRoot.querySelectorAll(".row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).not.toContain("edit it in YAML");
+    const form = rows[0].querySelector("ha-form");
+    expect(form.data).toEqual({ entity: "sensor.a", name: "" });
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.a", name: "Humidity" } } }));
+    expect(events.at(-1).echarts.series).toEqual([{ type: "gauge", min: 0, max: 100, data: [{ value: { ha_entity: "sensor.a" }, name: "Humidity" }] }]);
+    el.setConfig(events.at(-1));
+    await el.updateComplete;
+    expect(el.shadowRoot.querySelector(".row ha-form").data.name).toBe("Humidity");
+    // Without a name (and color) the item is the reference again.
+    el.shadowRoot.querySelector(".row ha-form").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.a", name: "" } } }));
+    expect(events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a" }]);
+    // Adding an entity adds an item, not a line series next to the gauge.
+    el.setConfig(events.at(-1));
+    el.addRow("sensor.b");
+    expect(events.at(-1).echarts.series).toHaveLength(1);
+    expect(events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a" }, { ha_entity: "sensor.b" }]);
+    const funnel = await editor({ type: "x", echarts: { series: [{ type: "funnel", data: [{ name: "Grid", value: { ha_entity: "sensor.a" } }] }] } });
+    expect(funnel.el.shadowRoot.querySelector(".row ha-form").data).toEqual({ entity: "sensor.a", name: "Grid" });
   });
 
   it("edits the title as plain text, leaves live titles to YAML", async () => {
@@ -253,7 +305,7 @@ describe("editor", () => {
     expect(live.el.shadowRoot.querySelector("ha-form.chart").hidden).toBe(true);
     expect(live.el.shadowRoot.querySelector("ha-form.chart").schema).toEqual([]);
     const livePie = await editor({ type: "x", echarts: { title: { text: { ha_entity: "sensor.a" } }, series: [{ type: "pie", data: [] }] } });
-    expect(livePie.el.shadowRoot.querySelector("ha-form.chart").schema.map((f: any) => f.name)).toEqual(["donut"]);
+    expect(livePie.el.shadowRoot.querySelector("ha-form.chart").schema).toEqual([]);
   });
 
   it("picks colors per series and per pie slice (itemStyle.color)", async () => {
@@ -287,10 +339,59 @@ describe("editor", () => {
     expect(hexToRgb(5)).toBeUndefined();
   });
 
-  it("feeds the YAML editor only once (no cursor reset while typing)", async () => {
-    const { el } = await editor({ type: "x", echarts: { a: 1 } });
-    el.setConfig({ type: "x", echarts: { a: 2 } });
+  it("resets a color the picker shows; colors set in YAML (var(), EVAL) stay as written", async () => {
+    const own = { color: "#29b6f6", borderRadius: 4 };
+    const { el, events } = await editor({
+      type: "x",
+      echarts: {
+        series: [
+          { itemStyle: own, data: { ha_entity: "sensor.a" } },
+          { itemStyle: { color: "#ef6c00" }, data: { ha_entity: "sensor.b" } },
+          { itemStyle: { color: "var(--primary-color)" }, data: { ha_entity: "sensor.c" } },
+          { itemStyle: { color: "EVAL:({ value }) => value > 3 ? '#43a047' : '#ef6c00'" }, data: { ha_entity: "sensor.d" } },
+        ],
+      },
+    });
+    const rows = el.shadowRoot.querySelectorAll(".row");
+    // Only rows whose color the picker shows can be reset.
+    expect([...rows].map((r: Element) => !!r.querySelector("ha-icon-button.reset-color"))).toEqual([true, true, false, false]);
+    expect(rows[0].querySelector("ha-icon-button.reset-color").label).toBe("Default color");
+    rows[0].querySelector("ha-icon-button.reset-color").click();
+    // Other itemStyle keys stay; an itemStyle left empty goes.
+    expect(events.at(-1).echarts.series[0]).toEqual({ itemStyle: { borderRadius: 4 }, data: { ha_entity: "sensor.a" } });
+    el.setConfig(events.at(-1));
     await el.updateComplete;
-    expect(el.shadowRoot.querySelector("ha-yaml-editor").defaultValue).toEqual({ a: 1 });
+    el.shadowRoot.querySelectorAll(".row")[1].querySelector("ha-icon-button.reset-color").click();
+    const series = events.at(-1).echarts.series;
+    expect(series[1]).toEqual({ data: { ha_entity: "sensor.b" } });
+    expect(series[2].itemStyle.color).toBe("var(--primary-color)");
+    expect(series[3].itemStyle.color).toMatch(/^EVAL:/);
+    // Editing a row whose color the picker cannot show (it sends none) keeps that color.
+    el.setConfig(events.at(-1));
+    await el.updateComplete;
+    el.shadowRoot.querySelectorAll(".row ha-form")[3].dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.e", name: "x", type: "line" } } }));
+    expect(events.at(-1).echarts.series[3]).toMatchObject({ name: "x", itemStyle: { color: series[3].itemStyle.color }, data: { ha_entity: "sensor.e" } });
+
+    // A pie slice with nothing left but its reference is the reference again.
+    const pie = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [{ value: { ha_entity: "sensor.a" }, itemStyle: { color: "#000000" } }] }] } });
+    pie.el.shadowRoot.querySelector("ha-icon-button.reset-color").click();
+    expect(pie.events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a" }]);
+  });
+
+  it("feeds the YAML editor its own changes only once (no cursor reset while typing), changes from elsewhere again", async () => {
+    const { el, events } = await editor({ type: "x", echarts: { a: 1 } });
+    const yaml = el.shadowRoot.querySelector("ha-yaml-editor");
+    yaml.setValue = vi.fn();
+    // Typed in the field: HA hands the config back, the field keeps its text and cursor.
+    el.optionsChanged(new CustomEvent("value-changed", { detail: { value: { a: 2 }, isValid: true } }));
+    el.setConfig(events.at(-1));
+    await el.updateComplete;
+    expect(yaml.setValue).not.toHaveBeenCalled();
+    expect(yaml.defaultValue).toEqual({ a: 1 });
+    // Changed in HA's code editor (or undone): the field shows the new block, typing there must not bring back the old one.
+    el.setConfig({ type: "x", echarts: { b: 3 } });
+    expect(yaml.setValue).toHaveBeenCalledWith({ b: 3 });
+    el.setConfig({ type: "x", span: "7d", echarts: { b: 3 } });
+    expect(yaml.setValue).toHaveBeenCalledTimes(1);
   });
 });

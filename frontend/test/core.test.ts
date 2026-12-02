@@ -225,6 +225,12 @@ describe("pipeline", () => {
       [3 * H, 2],
     ]);
   });
+  it("hands transform the time a value is shown at (after offset)", () => {
+    const ref = { ha_entity: "sensor.a", entities: ["sensor.a"] as string[], combine: "sum", source: "auto", period: "hour", fill: "null", reduce: "last", offset: "-1d" } as const;
+    const seen: number[] = [];
+    processSeries([[-20 * H, 7]], { ref, start: 0, end: 24 * H, now: 24 * H, timeZone: "UTC", maxPoints: 1000, stepData: false, transform: (x, t) => (seen.push(t), x) });
+    expect(seen).toEqual([4 * H]);
+  });
   it("shifts offset data onto the displayed range", () => {
     const ref = { ha_entity: "sensor.a", entities: ["sensor.a"] as string[], combine: "sum", source: "auto", period: "hour", fill: "null", reduce: "last", offset: "-1d" } as const;
     const out = processSeries([[-20 * H, 7]], { ref, start: 0, end: 24 * H, now: 24 * H, timeZone: "UTC", maxPoints: 1000, stepData: false });
@@ -258,7 +264,16 @@ describe("validation errors name the key", () => {
     [{ ...base, defaults: { combine: "mul" } }, /defaults.combine: must be one of/],
     [{ ...base, defaults: { map: "x => x" } }, /defaults.map: must be a string starting with "EVAL:"/],
     [{ ...base, defaults: { pivot: "month" } }, /defaults.pivot: must be one of/],
-    [{ ...base, defaults: { pivot: "day" } }, /defaults.group: pivot: day needs group/],
+    // The references may bring their own group; a heatmap without one is named at its reference.
+    [{ ...base, defaults: { pivot: "day" } }, /^(?!)/],
+    [{ ...base, refresh: 0 }, /refresh: must be live, manual or at least 1m/],
+    [{ ...base, refresh: 120000 }, /^(?!)/],
+    [{ ...base, refresh: "0s" }, /refresh: must be live, manual or at least 1m/],
+    [{ ...base, refresh: "30s" }, /refresh: must be live, manual or at least 1m/],
+    [{ ...base, refresh: "-1m" }, /refresh: must be live, manual or at least 1m/],
+    [{ ...base, refresh: "1m" }, /^(?!)/],
+    [{ ...base, span: { start: "day", duration: "-1d" } }, /span.duration: must be positive/],
+    [{ ...base, span: { start: "day", offset: "-1d", duration: "2d" } }, /^(?!)/],
     [{ ...base, defaults: { service: "get forecasts" } }, /defaults.service: must be a service/],
   ];
   for (const [config, error] of cases) {
@@ -287,6 +302,22 @@ describe("validation errors name the key", () => {
     const svc = { ha_entity: "weather.home", source: "service", service: "weather.get_forecasts", map: "EVAL:(x) => []" };
     expect(() => findRefs({ series: [{ data: { ...svc, refresh: "30s" } }] }, {})).toThrow(/refresh: must be at least 1m/);
     expect(findRefs({ series: [{ data: { ...svc, refresh: "1m" } }] }, {})[0].ref.refresh).toBe("1m");
+  });
+  it("checks a reference together with the card's defaults", () => {
+    // Source, service and group may come from defaults.
+    const [state] = findRefs({ series: [{ data: { ha_entity: "weather.home", map: "EVAL:(s) => []" } }] }, { source: "state" });
+    expect(state.ref.source).toBe("state");
+    const [svc] = findRefs({ series: [{ data: { ha_entity: "weather.home" } }] }, { source: "service", service: "weather.get_forecasts", map: "EVAL:(x) => []", refresh: "1h" });
+    expect(svc.ref).toMatchObject({ source: "service", refresh: "1h" });
+    const [heat] = findRefs({ series: [{ type: "heatmap", data: { ha_entity: "sensor.a", pivot: "day" } }] }, { group: { every: "1h", func: "avg" } });
+    expect(heat.ref.pivot).toBe("day");
+    expect(() => findRefs({ series: [{ type: "heatmap", data: { ha_entity: "sensor.a" } }] }, { pivot: "day" })).toThrow(/series\[0\].data.group: pivot: day needs group/);
+    // A default meant for the service references does not break the others; a too short one still counts.
+    expect(() => findRefs({ series: [{ data: { ha_entity: "sensor.a" } }] }, { refresh: "1h" })).not.toThrow();
+    expect(() => findRefs({ series: [{ data: { ha_entity: "weather.home" } }] }, { source: "service", service: "weather.get_forecasts", map: "EVAL:(x) => []", refresh: "10s" })).toThrow(
+      /refresh: must be at least 1m/,
+    );
+    expect(() => findRefs({ series: [{ data: { ha_entity: "weather.home" } }] }, { source: "service" })).toThrow(/service: is required/);
   });
   it("evaluates EVAL strings in service_data on every call", () => {
     const scope = { hass: undefined, entities: {}, chart: undefined };

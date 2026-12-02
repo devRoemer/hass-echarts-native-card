@@ -362,7 +362,7 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
       fillPath(x, "type", "time");
     }
     if (x?.type === "time" && hasTimeSeries) fillTimeAxis(ctx, x, locale);
-    fillValueAxes(user, bySeries, hass);
+    fillValueAxes(user, ctx.refs, hass);
   }
 
   // A legend once there is more than one thing to tell apart.
@@ -549,16 +549,19 @@ function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string)
 }
 
 /**
- * Value axes: HA number format with unit, from the series on the axis (yAxisIndex); several units on one axis give
- * the plain number. The axis fits the data (scale), except under bars, which start at zero.
+ * Value axes: HA number format with unit, from the references of the series on the axis (yAxisIndex): their time
+ * series, or the values of their items (bars of a category axis); several units on one axis give the plain number.
+ * The axis fits the data (scale), except under bars, which start at zero.
  */
-function fillValueAxes(user: Record<string, any>, bySeries: Map<number, FoundRef>, hass: HomeAssistant): void {
+function fillValueAxes(user: Record<string, any>, allRefs: FoundRef[], hass: HomeAssistant): void {
   const axes = asArray(user.yAxis);
   const series = asArray(user.series);
   axes.forEach((axis, a) => {
     if (!isObject(axis) || (axis.type ?? "value") !== "value") return;
-    const onAxis = series.map((s, i) => [s, i] as const).filter(([s]) => isObject(s) && ((s as any).yAxisIndex ?? 0) === a);
-    const refs = onAxis.map(([, i]) => bySeries.get(i)).filter((r): r is FoundRef => !!r);
+    const onAxis = series
+      .map((s, i) => [s, i] as const)
+      .filter(([s]) => isObject(s) && CARTESIAN.includes(seriesType(s)) && ((s as any).yAxisIndex ?? 0) === a);
+    const refs = onAxis.flatMap(([, i]) => allRefs.filter((r) => (r.kind === "series" || r.kind === "scalar") && r.seriesIndex === i));
     const units = new Set(refs.map((r) => unitOf(hass.states[r.ref.ha_entity], r.ref.attribute) ?? ""));
     const shared = units.size === 1 ? refs[0] : undefined;
     fillPath(axis, "axisLabel.formatter", (v: number) => valueText(hass, shared, v));

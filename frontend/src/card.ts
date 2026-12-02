@@ -92,6 +92,8 @@ export class HassEChartsNativeCard extends LitElement {
   private loadWarning?: string;
   /** The series as last sent to the chart (data updates merge into it), for the tooltip. */
   private shownSeries?: unknown[];
+  /** Series and item under the pointer when the current press began, for a hold on them. */
+  private pressed?: { seriesIndex?: number; dataIndex?: number };
 
   constructor() {
     super();
@@ -123,6 +125,7 @@ export class HassEChartsNativeCard extends LitElement {
     const options = compileEChartsEvals(config.echarts, this.scope);
 
     const restart = this.running;
+    const heightChanged = this.config !== undefined && config.height !== this.config.height;
     this.stopSources();
     this.config = config;
     this.refs = refs;
@@ -137,6 +140,12 @@ export class HassEChartsNativeCard extends LitElement {
     this.generation++;
     this.dirtyOptions = true;
     this.disposeChart();
+    // A new height (e.g. typed in the editor) decides the height mode again, as for a new card.
+    if (heightChanged && this.hasUpdated && this.container) {
+      this.fixedHeight = undefined;
+      Object.assign(this.container.style, { height: "", flex: "" });
+      this.onResize();
+    }
     if (restart) this.startSources();
     this.requestUpdate();
   }
@@ -189,8 +198,9 @@ export class HassEChartsNativeCard extends LitElement {
     return this._hass;
   }
 
+  /** Rows of 50 px in the masonry view: the chart and the card's padding. */
   getCardSize(): number {
-    return 5;
+    return typeof this.config?.height === "number" ? Math.ceil((this.config.height + 8) / 50) : 5;
   }
 
   getGridOptions() {
@@ -221,7 +231,7 @@ export class HassEChartsNativeCard extends LitElement {
 
   protected override firstUpdated(_changed: PropertyValues): void {
     const container = this.container;
-    this.gesture = new GestureGuard(container, () => this.onAction("hold", -1));
+    this.gesture = new GestureGuard(container, () => this.onAction("hold", this.pressed?.seriesIndex ?? -1, this.pressed?.dataIndex));
     container.addEventListener("click", (e) => {
       // ECharts handles clicks on the chart itself (with the series index); this catches the rest of the card.
       if (this.gesture?.consumeHold()) e.stopPropagation();
@@ -552,6 +562,13 @@ export class HassEChartsNativeCard extends LitElement {
     });
     chart.getZr?.().on("click", (e: { target?: unknown }) => {
       if (!e.target) this.onAction("tap", -1);
+    });
+    // Like a tap, a hold acts on the series it started on (ECharts reports the press, not the hold).
+    chart.on("mousedown", (p: { componentType?: string; seriesIndex?: number; dataIndex?: number }) => {
+      this.pressed = p.componentType === "series" ? { seriesIndex: p.seriesIndex, dataIndex: p.dataIndex } : undefined;
+    });
+    chart.getZr?.().on("mousedown", (e: { target?: unknown }) => {
+      if (!e.target) this.pressed = undefined;
     });
     // Zoom and pan load the data of the new window; a reset goes back to the span.
     chart.on("datazoom", () => {

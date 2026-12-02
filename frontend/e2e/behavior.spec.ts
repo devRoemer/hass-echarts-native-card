@@ -251,6 +251,57 @@ test("hold fires hold_action and swallows the click", async ({ page }) => {
   expect(actions).toEqual([{ config: { entity: "sensor.temp_living", hold_action: { action: "navigate", navigation_path: "/energy" } }, action: "hold" }]);
 });
 
+test("a hold acts on the series it started on, like a tap", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, {
+    echarts: {
+      series: [
+        { type: "bar", name: "A", data: { ha_entity: "sensor.temp_living", group: { every: "1h", func: "avg" } } },
+        { type: "bar", name: "B", data: { ha_entity: "sensor.humidity", group: { every: "1h", func: "avg" } } },
+      ],
+    },
+  });
+  await settle(page, index);
+  const bar = await page.evaluate((i) => {
+    const el = (window as any).__mounted[i].el;
+    const box = el.shadowRoot.querySelector("#chart").getBoundingClientRect();
+    const l = el.chart.getModel().getSeriesByIndex(1).getData().getItemLayout(10);
+    return { x: box.x + l.x + l.width / 2, y: box.y + l.y + l.height / 2 };
+  }, index);
+  await page.mouse.move(bar.x, bar.y);
+  await page.mouse.down();
+  await page.clock.runFor(700);
+  await page.mouse.up();
+  await page.clock.runFor(100);
+  expect(await page.evaluate(() => (window as any).__env.actions)).toEqual([{ config: { entity: "sensor.humidity", hold_action: { action: "more-info" } }, action: "hold" }]);
+  // A later hold on an empty part of the chart is the first series again.
+  const box = await plotBox(page, index);
+  await page.mouse.move(box.x + 3, box.y + 3);
+  await page.mouse.down();
+  await page.clock.runFor(700);
+  await page.mouse.up();
+  await page.clock.runFor(100);
+  expect(await page.evaluate(() => (window as any).__env.actions.at(-1).config.entity)).toBe("sensor.temp_living");
+});
+
+test("a new height (typed in the editor) applies at once; the masonry size follows it", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, line("sensor.temp_living"));
+  await settle(page, index);
+  const measure = () =>
+    page.evaluate((i) => {
+      const el = (window as any).__mounted[i].el;
+      return { height: el.shadowRoot.querySelector("#chart").clientHeight, size: el.getCardSize() };
+    }, index);
+  expect(await measure()).toEqual({ height: 280, size: 5 });
+  await page.evaluate((i) => (window as any).__mounted[i].el.setConfig({ type: "custom:hass-echarts-native-card", height: 420, echarts: { series: [{ data: { ha_entity: "sensor.temp_living" } }] } }), index);
+  await settle(page, index);
+  expect(await measure()).toEqual({ height: 420, size: 9 });
+  await page.evaluate((i) => (window as any).__mounted[i].el.setConfig({ type: "custom:hass-echarts-native-card", echarts: { series: [{ data: { ha_entity: "sensor.temp_living" } }] } }), index);
+  await settle(page, index);
+  expect(await measure()).toEqual({ height: 280, size: 5 });
+});
+
 test("tap_action none does nothing", async ({ page }) => {
   await openHarness(page);
   const { index } = await mount(page, { tap_action: { action: "none" }, ...line("sensor.temp_living") });

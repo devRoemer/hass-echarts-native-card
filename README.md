@@ -63,8 +63,9 @@ There is one ECharts version per browser page. The first one loaded wins.
 
 ## Step by step: your first chart
 
-The card editor has fields for the card options and the title, an entity picker per series (with name, how to draw
-it and color; a pie gets a donut switch) and a YAML field for the rest of the chart. The editor, the card's warnings and the
+The card editor has fields for what every chart has: the card options (span, refresh, time zone, height, tap and hold
+actions), the title, and an entity picker per series with name, how to draw it and color (a pie, gauge or funnel lists
+its items instead). Everything else, such as a donut's `radius`, goes into the YAML field for the rest of the chart. The editor, the card's warnings and the
 chart toolbox speak English and German. Switch to the code editor to paste the examples below; replace the entity IDs
 with your own.
 
@@ -423,7 +424,7 @@ grouped into days, weeks or months, each label stands under its own bar.
 ### Durations
 
 `span`, `offset`, `refresh` and `group.every` take durations: a number with a unit, e.g. `30s`, `10m`, `24h`, `7d`,
-`2w`, or combined like `1h30m`. A leading `-` goes back in time (`offset: -1d`).
+`2w`, or combined like `1h30m`. A leading `-` goes back in time (`offset: -1d`). A plain number is milliseconds.
 
 `mo` (month) and `y` (year) are calendar units, so a month bar covers its real length. They work in `span` and
 `group.every` only, as whole numbers (`1mo`, `3mo`, `13mo`, `1y`).
@@ -531,7 +532,7 @@ Options of a data reference:
 | `service`, `service_data` | for `source: service`, e.g. `weather.get_forecasts` with `{type: hourly}`; a value can be `"EVAL:(hass) => …"`, computed on every call | – |
 | `map` | for `source: state` / `service`: `"EVAL:(x) => [[time, value], …]"`, gets the state object or the service response | – |
 | `refresh` | only for `source: service`: how often to call it, e.g. `1h`; `manual` calls it once | `15m` |
-| `transform` | `"EVAL:(x) => x / 1000"`, gets the value (number or text) and its time | – |
+| `transform` | `"EVAL:(x) => x / 1000"`, gets the value (number or text) and the time it is shown at (after `offset`) | – |
 | `offset` | shift in time, e.g. `-1d` to compare with yesterday | – |
 | `fill` | for unavailable/unknown: `null` (gap), `last` (keep the last value), `zero` | `null` |
 
@@ -542,7 +543,7 @@ Options of a data reference:
 | Key | Values | Default |
 |---|---|---|
 | `span` | a duration (`24h`, `7d`, `13mo`) or aligned: `{start: day}` (today), `{start: day, offset: -1d, duration: 2d}` (yesterday and today); `start`: `minute` `hour` `day` `week` `month` `year` | `24h` |
-| `refresh` | `live` (with every new value), `manual` or a duration like `5m` | `live` |
+| `refresh` | `live` (with every new value), `manual` (once, when the dashboard opens) or a duration of at least `1m`, like `5m` | `live` |
 | `time_zone` | `auto` (your HA profile), `local` (the browser), `server` or a zone like `Europe/Berlin` | `auto` |
 | `height` | chart height in pixels; without it the card fills its rows in the sections view, or is 280 px high elsewhere | – |
 | `defaults` | data reference options for every `ha_entity` of the card, e.g. `{group: {every: 10m, func: avg}}` | – |
