@@ -3,7 +3,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { localize } from "../src/localize";
-import { hexToRgb, seriesKind, withKind } from "../src/editor";
+import { GestureGuard } from "../src/actions";
+import { hexToRgb, seriesKind, spanValue, withKind } from "../src/editor";
 
 /** Scripts the loader adds; not inserted, so happy-dom does not fetch them. Tests fire load/error themselves. */
 let scripts: HTMLScriptElement[] = [];
@@ -63,7 +64,10 @@ describe("loadECharts", () => {
     const { loadECharts } = await import("../src/echarts-loader");
     const p = loadECharts("/local/missing.js");
     scripts[0].dispatchEvent(new Event("error"));
-    await expect(p).rejects.toThrow("could not load ECharts from /local/missing.js");
+    await expect(p).rejects.toMatchObject({ code: "load_failed", url: "/local/missing.js" });
+    expect(localize({ locale: { language: "de" } } as any, "warn.echarts_load_failed", { url: "/local/missing.js" })).toBe(
+      "ECharts konnte nicht von /local/missing.js geladen werden",
+    );
     const q = loadECharts("/local/empty.js");
     scripts[1].dispatchEvent(new Event("load"));
     await expect(q).rejects.toThrow("did not define window.echarts");
@@ -74,6 +78,45 @@ describe("loadECharts", () => {
     // In tests the module URL has no ?echarts=, like a card loaded without the integration.
     expect(defaultEChartsUrl()).toBeUndefined();
     expect(integrationEChartsUrl("6.1.0")).toBe("/hass_echarts_native_card/echarts/echarts-6.1.0.js");
+  });
+});
+
+describe("GestureGuard", () => {
+  const press = (el: HTMLElement, init: PointerEventInit) => el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, ...init }));
+
+  it("holds with the main button and a finger, not with the right button", () => {
+    vi.useFakeTimers();
+    try {
+      const el = document.createElement("div");
+      const holds: number[] = [];
+      new GestureGuard(el, () => holds.push(1));
+      press(el, { button: 2, pointerType: "mouse" });
+      vi.advanceTimersByTime(700);
+      expect(holds).toHaveLength(0);
+      press(el, { button: 0, pointerType: "mouse" });
+      vi.advanceTimersByTime(700);
+      press(el, { button: 0, pointerType: "touch" });
+      vi.advanceTimersByTime(700);
+      expect(holds).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a long press on a touch screen opens no browser menu; a right click still does", () => {
+    const el = document.createElement("div");
+    new GestureGuard(el, () => undefined);
+    const menu = () => {
+      const ev = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    press(el, { button: 0, pointerType: "touch" });
+    expect(menu()).toBe(true);
+    press(el, { button: 2, pointerType: "mouse" });
+    expect(menu()).toBe(false);
+    press(el, { button: 0, pointerType: "mouse" });
+    expect(menu()).toBe(false);
   });
 });
 
@@ -127,16 +170,52 @@ describe("editor", () => {
     expect(el.formData).toMatchObject({ height: 320, tap_action: action, hold_action: undefined });
     el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, height: undefined, tap_action: undefined } } }));
     expect(events.at(-1)).toEqual({ type: "x", refresh: "30m", echarts: {} });
+    // A plain number in YAML is milliseconds: the field shows it as a duration and writes back a valid value.
+    const ms = await editor({ type: "x", refresh: 300000, echarts: {} });
+    expect(ms.el.formData.refresh).toBe("5m");
+    ms.el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...ms.el.formData, height: 300 } } }));
+    expect(ms.events.at(-1).refresh).toBe("5m");
+    expect(ms.el._error).toBeUndefined();
+    const odd = await editor({ type: "x", refresh: 90500, echarts: {} });
+    expect(odd.el.shadowRoot.querySelector("ha-form").schema[1].selector.select.options.at(-1)).toEqual({ value: "90500ms", label: "Every 90500ms" });
+    // A number typed without a unit says what is missing.
+    ms.el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...ms.el.formData, refresh: "5" } } }));
+    expect(ms.el._error).toContain('add a unit, e.g. 5m or 5s');
     // A refresh below 1m is shown as an error, like the card would.
     el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, refresh: "10s" } } }));
     expect(el._error).toContain("at least 1m");
   });
 
-  it("keeps an aligned span object the form cannot show", async () => {
-    const { el, events } = await editor({ type: "x", span: { start: "day" }, echarts: {} });
-    expect(el.formData.span).toBeUndefined();
-    el.formChanged(new CustomEvent("value-changed", { detail: { value: { refresh: "manual" } } }));
-    expect(events.at(-1).span).toEqual({ start: "day" });
+  it("offers spans to pick (last 24h, today, …) or a typed duration; keeps an aligned span it cannot show", async () => {
+    const { el, events } = await editor({ type: "x", echarts: {} });
+    const field = () => el.shadowRoot.querySelector("ha-form").schema[0].selector.select;
+    expect(field().custom_value).toBe(true);
+    expect(field().options.map((o: any) => o.value)).toEqual(["1h", "6h", "24h", "7d", "30d", "start:day", "start:week", "start:month"]);
+    expect(field().options.map((o: any) => o.label).slice(2, 6)).toEqual(["Last 24h", "Last 7d", "Last 30d", "Today"]);
+    expect(el.formData.span).toBe("24h");
+    const pick = (span: string) => el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, span } } }));
+    pick("start:week");
+    expect(events.at(-1).span).toEqual({ start: "week" });
+    el.setConfig(events.at(-1));
+    expect(el.formData.span).toBe("start:week");
+    // A typed duration is kept and listed; the default (24h) is left out of the YAML.
+    pick("3mo");
+    expect(events.at(-1).span).toBe("3mo");
+    el.setConfig(events.at(-1));
+    await el.updateComplete;
+    expect(field().options.at(-1)).toEqual({ value: "3mo", label: "Last 3mo" });
+    pick("24h");
+    expect(events.at(-1).span).toBeUndefined();
+
+    // Yesterday and today (offset, duration) is YAML: the field says so and other changes keep it.
+    const aligned = { start: "day", offset: "-1d", duration: "2d" };
+    const yaml = await editor({ type: "x", span: aligned, echarts: {} });
+    expect(yaml.el.formData.span).toBe("yaml");
+    expect(yaml.el.shadowRoot.querySelector("ha-form").schema[0].selector.select.options.at(-1)).toEqual({ value: "yaml", label: "Set in YAML" });
+    yaml.el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...yaml.el.formData, refresh: "manual" } } }));
+    expect(yaml.events.at(-1).span).toEqual(aligned);
+    expect(spanValue({ start: "year" })).toBe("start:year");
+    expect(spanValue(undefined)).toBe("24h");
   });
 
   it("takes valid ECharts YAML, ignores invalid, shows config errors", async () => {

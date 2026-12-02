@@ -338,7 +338,7 @@ export class MockHass {
     this.hass = {
       states,
       entities: keep(prev?.entities, entities),
-      config: { time_zone: o.serverTimeZone ?? "Europe/Berlin" },
+      config: keep(prev?.config, { time_zone: o.serverTimeZone ?? "Europe/Berlin" }),
       locale: keep(prev?.locale, { language, time_zone: o.timeZoneMode ?? "local", number_format: "language" }),
       language,
       themes: keep(prev?.themes, { darkMode: !!o.darkMode, theme: "default" }),

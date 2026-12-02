@@ -16,6 +16,7 @@ export function parseDuration(input: string | number): number {
   const match = /^([+-])?((?:\d+(?:\.\d+)?(?:ms|s|m|h|d|w))+)$/.exec(text);
   if (!match) {
     if (/\d(mo|y)\b/.test(text)) throw new Error(`invalid duration "${input}": months (mo) and years (y) only work in span and group.every`);
+    if (/^[+-]?\d+(\.\d+)?$/.test(text)) throw new Error(`invalid duration "${input}": add a unit, e.g. ${text}m or ${text}s`);
     throw new Error(`invalid duration "${input}" (use e.g. 30s, 10m, 24h, 7d, 1w)`);
   }
   let total = 0;
@@ -23,6 +24,15 @@ export function parseDuration(input: string | number): number {
     total += parseFloat(part[1]) * UNIT_MS[part[2]];
   }
   return match[1] === "-" ? -total : total;
+}
+
+/** Milliseconds as a duration in the largest unit that fits exactly: 300000 → "5m", 1500 → "1500ms". */
+export function formatDuration(ms: number): string {
+  for (const unit of ["w", "d", "h", "m", "s"]) {
+    const size = UNIT_MS[unit];
+    if (ms !== 0 && ms % size === 0) return `${ms / size}${unit}`;
+  }
+  return `${ms}ms`;
 }
 
 /** A duration that may contain calendar months ("mo") and years ("y", = 12 months) besides fixed units. */

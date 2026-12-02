@@ -5,10 +5,15 @@ import { CARD_TAG } from "./card";
 import { validateConfig } from "./config";
 import { isRef, ITEM_TYPES, seriesType } from "./refs";
 import { hasText, localize, type TextKey } from "./localize";
+import { formatDuration } from "./time";
 import type { HomeAssistant } from "./types";
 
 /** "Draw as" for one time series; area is a line with areaStyle. */
 const SERIES_KINDS = ["line", "area", "bar", "scatter"];
+/** Span choices: durations back from now, and aligned spans (start:day = {start: day}); any duration can be typed. */
+const SPAN_CHOICES = ["1h", "6h", "24h", "7d", "30d", "start:day", "start:week", "start:month"];
+/** The span field's value for an aligned span the field cannot show (with offset or duration): kept as it is. */
+const SPAN_YAML = "yaml";
 /** Refresh choices; any other duration of at least 1m can be typed. */
 const REFRESH_CHOICES = ["live", "manual", "1m", "5m", "15m", "1h"];
 /** Card options in the form; the rest of the config is left alone. */
@@ -93,12 +98,48 @@ interface SeriesRow {
   entry: Record<string, any>;
 }
 
+/** The span field's value: a duration, start:<unit> for a plain aligned span, SPAN_YAML for any other. */
+export function spanValue(span: unknown): string | undefined {
+  if (span === undefined) return "24h";
+  if (typeof span === "string" || typeof span === "number") return String(span);
+  if (span && typeof span === "object") {
+    const keys = Object.keys(span);
+    const start = (span as { start?: unknown }).start;
+    return keys.length === 1 && typeof start === "string" ? `start:${start}` : SPAN_YAML;
+  }
+  return undefined;
+}
+
+/** The choices of the span field; the current value gets its own entry when it is none of them. */
+function spanOptions(hass: HomeAssistant, current: string | undefined) {
+  const label = (value: string) => {
+    if (value === SPAN_YAML) return localize(hass, "span.yaml");
+    if (value.startsWith("start:")) {
+      const unit = value.slice(6);
+      return hasText(`span.start.${unit}`) ? localize(hass, `span.start.${unit}` as TextKey) : value;
+    }
+    return localize(hass, "span.last", { d: value });
+  };
+  const values = [...SPAN_CHOICES];
+  if (current !== undefined && !values.includes(current)) values.push(current);
+  return values.map((value) => ({ value, label: label(value) }));
+}
+
+/**
+ * The refresh field's value. A plain number in YAML is milliseconds; the field shows it as a duration (300000 → 5m),
+ * so writing the field back keeps a valid value.
+ */
+export function refreshValue(refresh: unknown): string {
+  if (refresh === undefined) return "live";
+  return typeof refresh === "number" && Number.isFinite(refresh) ? formatDuration(refresh) : String(refresh);
+}
+
 /** The choices of the refresh field; a duration set in YAML gets its own entry. */
-function refreshOptions(hass: HomeAssistant, refresh: unknown) {
+function refreshOptions(hass: HomeAssistant, current: string) {
   const label = (value: string) =>
     value === "live" ? localize(hass, "refresh.live") : value === "manual" ? localize(hass, "refresh.manual") : localize(hass, "refresh.every", { d: value });
   const values = [...REFRESH_CHOICES];
-  if (refresh !== undefined && !values.includes(String(refresh))) values.push(String(refresh));
+  if (!values.includes(current)) values.push(current);
   return values.map((value) => ({ value, label: label(value) }));
 }
 
@@ -112,8 +153,8 @@ function optionsSchema(hass: HomeAssistant, config: Record<string, any>) {
   const options: { value: string; label: string }[] = [...zones];
   if (timeZone && !["auto", "local", "server"].includes(timeZone)) options.push({ value: timeZone, label: timeZone });
   return [
-    { name: "span", selector: { text: {} } },
-    { name: "refresh", selector: { select: { mode: "dropdown", custom_value: true, options: refreshOptions(hass, config.refresh) } } },
+    { name: "span", selector: { select: { mode: "dropdown", custom_value: true, options: spanOptions(hass, spanValue(config.span)) } } },
+    { name: "refresh", selector: { select: { mode: "dropdown", custom_value: true, options: refreshOptions(hass, refreshValue(config.refresh)) } } },
     { name: "time_zone", selector: { select: { mode: "dropdown", options } } },
     { name: "height", selector: { number: { min: 50, step: 10, mode: "box", unit_of_measurement: "px" } } },
     {
@@ -225,10 +266,9 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   private get formData(): Record<string, unknown> {
     const c = this._config;
-    const span = typeof c.span === "string" ? c.span : undefined;
     return {
-      span: span ?? (c.span ? undefined : "24h"),
-      refresh: c.refresh === undefined ? "live" : String(c.refresh),
+      span: spanValue(c.span),
+      refresh: refreshValue(c.refresh),
       time_zone: c.time_zone ?? "auto",
       height: c.height,
       tap_action: c.tap_action,
@@ -400,8 +440,14 @@ export class HassEChartsNativeCardEditor extends LitElement {
     const next = { ...this._config };
     for (const key of FORM_KEYS) {
       const v = value[key];
-      // The form cannot show aligned spans ({start: day}); an empty field must not delete them.
-      if (key === "span" && v === undefined && typeof this._config.span === "object") continue;
+      if (key === "span") {
+        // An aligned span with offset or duration stays as it is; start:day is {start: day}.
+        if (v === SPAN_YAML) continue;
+        if (typeof v === "string" && v.startsWith("start:")) {
+          next.span = { start: v.slice(6) };
+          continue;
+        }
+      }
       if (v === undefined || v === "") delete next[key];
       else next[key] = v;
     }

@@ -35,7 +35,7 @@ function injectScript(url: string): Promise<void> {
     script.src = url;
     script.async = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error(`could not load ECharts from ${url}`));
+    script.onerror = () => reject(new EChartsLoadError("load_failed", `could not load ECharts from ${url}`, url));
     document.head.appendChild(script);
   });
 }
@@ -57,7 +57,7 @@ async function loadScriptKeepingGlobal(url: string): Promise<any> {
 /** Loading failed in a way the card explains in the HA language. */
 export class EChartsLoadError extends Error {
   constructor(
-    readonly code: "missing" | "not_defined",
+    readonly code: "missing" | "not_defined" | "load_failed",
     message: string,
     readonly url?: string,
   ) {
