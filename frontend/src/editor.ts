@@ -2,7 +2,7 @@
 
 import { css, html, LitElement, nothing } from "lit";
 import { CARD_TAG } from "./card";
-import { validateConfig } from "./config";
+import { COMBINERS, PERIODS, STATS, validateConfig } from "./config";
 import { isRef, ITEM_TYPES, seriesType } from "./refs";
 import { hasText, localize, type TextKey } from "./localize";
 import { formatDuration } from "./time";
@@ -57,15 +57,141 @@ const MDI_DELETE = "M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,
 const MDI_CLOSE = "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
 
 /** A row of the list: the entity, then name, how to draw it (time series only) and color. */
-function seriesSchema(items: boolean, multiple: boolean, typeOptions: { value: string; label: string }[] = []) {
+function seriesSchema(items: boolean, multiple: boolean, typeOptions: { value: string; label: string }[] = [], data?: Record<string, unknown>) {
   const entity = { name: "entity", required: true, selector: { entity: multiple ? { multiple: true } : {} } };
   const name = { name: "name", selector: { text: {} } };
   const color = { name: "color", selector: { color_rgb: {} } };
   const type = { name: "type", selector: { select: { mode: "dropdown", options: typeOptions } } };
-  return [entity, { type: "grid", name: "", schema: items ? [name, color] : [name, type, color] }];
+  return [entity, { type: "grid", name: "", schema: items ? [name, color] : [name, type, color] }, ...(data ? [data] : [])];
 }
 
-const SERIES_LABELS: Record<string, TextKey> = { entity: "series.entity", name: "series.name", type: "series.type", color: "series.color" };
+const SERIES_LABELS: Record<string, TextKey> = {
+  entity: "series.entity",
+  name: "series.name",
+  type: "series.type",
+  color: "series.color",
+  data: "data.title",
+  attribute: "data.attribute",
+  combine: "data.combine",
+  source: "data.source",
+  period: "data.period",
+  stat: "data.stat",
+  group_every: "data.group_every",
+  group_func: "data.group_func",
+  offset: "data.offset",
+  fill: "data.fill",
+};
+const DATA_HELPERS: Record<string, TextKey> = { group_every: "data.group_every.helper", offset: "data.offset.helper" };
+
+/** Data sources the form offers; state and service need `map` (EVAL) and stay YAML. */
+const FORM_SOURCES = ["auto", "history", "statistics"];
+/** Group intervals to pick; any other duration can be typed. Empty: thinned out to the chart width. */
+const GROUP_EVERY_CHOICES = ["", "5m", "15m", "1h", "1d", "1w", "1mo"];
+/** Group functions that give one number per bucket (the shapes range, ohlc, box need their own series type: YAML). */
+const GROUP_FUNC_CHOICES = ["avg", "min", "max", "sum", "first", "last", "median", "delta", "increase", "diff"];
+const OFFSET_CHOICES = ["", "-1h", "-1d", "-1w"];
+const FILL_CHOICES = ["null", "last", "zero"];
+
+/**
+ * The data reference keys of one row as form values. Every chart's references have attribute, combine (several
+ * entities) and fill; time series also source, statistics, grouping and offset. Values set in YAML that the lists
+ * do not have are shown as they are.
+ */
+export function dataValues(ref: Record<string, any>, timeSeries: boolean): Record<string, unknown> {
+  const values: Record<string, unknown> = {
+    attribute: ref.attribute ?? "",
+    fill: ref.fill === undefined ? "null" : String(ref.fill),
+  };
+  if (Array.isArray(ref.ha_entity)) values.combine = ref.combine ?? "sum";
+  if (timeSeries) {
+    values.source = ref.source ?? "auto";
+    values.period = ref.period ?? "hour";
+    values.stat = ref.stat ?? "";
+    values.group_every = ref.group?.every === undefined ? "" : String(ref.group.every);
+    values.group_func = ref.group?.func ?? "avg";
+    values.offset = ref.offset === undefined ? "" : String(ref.offset);
+  }
+  return values;
+}
+
+/** Writes the data keys the user changed (before → after) into the reference; unchanged keys stay as written. */
+export function applyDataValues(ref: Record<string, any>, before: Record<string, unknown>, after: Record<string, unknown>): Record<string, any> {
+  const out = { ...ref };
+  const changed = (key: string) => key in after && after[key] !== before[key];
+  const set = (key: string, value: unknown, unset: unknown[]) => {
+    if (value === undefined || unset.includes(value)) delete out[key];
+    else out[key] = value;
+  };
+  if (changed("attribute")) set("attribute", after.attribute, ["", null]);
+  if (changed("fill")) set("fill", after.fill, ["null", ""]);
+  if (changed("combine")) set("combine", after.combine, ["sum", ""]);
+  if (changed("source")) {
+    set("source", after.source, ["auto", ""]);
+    // Period and statistic only apply to statistics.
+    if (after.source !== "statistics") {
+      delete out.period;
+      delete out.stat;
+    }
+  }
+  if (changed("period")) set("period", after.period, ["hour", ""]);
+  if (changed("stat")) set("stat", after.stat, [""]);
+  if (changed("offset")) set("offset", after.offset, ["", null]);
+  if (changed("group_every") || changed("group_func")) {
+    const every = after.group_every ? String(after.group_every) : "";
+    const func = (after.group_func as string) || "avg";
+    if (every) out.group = { every, func };
+    else if (func === "raw") out.group = { func };
+    // No interval: thinned out to the chart width.
+    else delete out.group;
+  }
+  return out;
+}
+
+/** Choices of a select: the given ones, and the current one when YAML set something else. */
+function choices(values: string[], current: unknown, label: (v: string) => string) {
+  const list = [...values];
+  if (typeof current === "string" && current !== "" && !list.includes(current)) list.push(current);
+  return list.map((value) => ({ value, label: label(value) }));
+}
+
+const text = (hass: HomeAssistant, key: string, fallback: string) => (hasText(key) ? localize(hass, key) : fallback);
+
+/** The collapsed "Data" section of a row; fields only where they apply (combine for lists, period for statistics…). */
+function dataSchema(hass: HomeAssistant, values: Record<string, unknown>, entity: string | undefined) {
+  const select = (values_: string[], current: unknown, label: (v: string) => string, custom = false) => ({
+    select: { mode: "dropdown", ...(custom ? { custom_value: true } : {}), options: choices(values_, current, label) },
+  });
+  const fields: Record<string, unknown>[] = [{ name: "attribute", selector: entity ? { attribute: { entity_id: entity } } : { text: {} } }];
+  if ("combine" in values) {
+    fields.push({ name: "combine", selector: select([...COMBINERS], values.combine, (v) => text(hass, `combine.${v}`, v)) });
+  }
+  if ("source" in values) {
+    fields.push({ name: "source", selector: select(FORM_SOURCES, values.source, (v) => text(hass, `source.${v}`, v)) });
+    if (values.source === "statistics") {
+      fields.push({
+        type: "grid",
+        name: "",
+        schema: [
+          { name: "period", selector: select([...PERIODS], values.period, (v) => text(hass, `period.${v}`, v)) },
+          { name: "stat", selector: select(["", ...STATS], values.stat, (v) => text(hass, `stat.${v || "auto"}`, v)) },
+        ],
+      });
+    }
+    const group: Record<string, unknown>[] = [
+      { name: "group_every", selector: select(GROUP_EVERY_CHOICES, values.group_every, (v) => (v ? localize(hass, "group.every", { d: v }) : localize(hass, "group.none")), true) },
+    ];
+    if (values.group_every) {
+      group.push({ name: "group_func", selector: select(GROUP_FUNC_CHOICES, values.group_func, (v) => text(hass, `func.${v}`, v)) });
+    }
+    fields.push({ type: "grid", name: "", schema: group });
+    fields.push({
+      name: "offset",
+      selector: select(OFFSET_CHOICES, values.offset, (v) => (v ? text(hass, `offset.${v}`, v) : localize(hass, "offset.none")), true),
+    });
+  }
+  fields.push({ name: "fill", selector: select(FILL_CHOICES, values.fill, (v) => text(hass, `fill.${v}`, v)) });
+  return { name: "data", type: "expandable", flatten: true, schema: fields };
+}
 
 /** A CSS color name or rgb() → "#rrggbb" via a canvas (which ignores var() and other things it cannot paint). */
 function cssToHex(color: string): string | undefined {
@@ -329,14 +455,16 @@ export class HassEChartsNativeCardEditor extends LitElement {
         : undefined;
     const kind = seriesKind(row.entry);
     const name = typeof row.entry.name === "string" ? row.entry.name : "";
-    const data = { entity: row.ref.ha_entity, name, ...(this.items ? {} : { type: kind }), ...(color ? { color } : {}) };
+    const values = dataValues(row.ref, !this.items);
+    const data = { entity: row.ref.ha_entity, name, ...(this.items ? {} : { type: kind }), ...(color ? { color } : {}), ...values };
+    const first = Array.isArray(row.ref.ha_entity) ? row.ref.ha_entity[0] : row.ref.ha_entity;
     return html`<div class="row">
       <ha-form
         .hass=${this.hass}
         .data=${data}
-        .schema=${seriesSchema(this.items, multiple, kindOptions(this.hass, SERIES_KINDS, kind))}
+        .schema=${seriesSchema(this.items, multiple, kindOptions(this.hass, SERIES_KINDS, kind), dataSchema(this.hass, values, first))}
         .computeLabel=${(s: { name: string }) => (SERIES_LABELS[s.name] ? localize(this.hass, SERIES_LABELS[s.name]) : s.name)}
-        .computeHelper=${(s: { name: string }) => (s.name === "color" ? otherColor : undefined)}
+        .computeHelper=${(s: { name: string }) => (s.name === "color" ? otherColor : DATA_HELPERS[s.name] ? localize(this.hass, DATA_HELPERS[s.name]) : undefined)}
         @value-changed=${(ev: CustomEvent) => this.seriesChanged(row, ev)}
       ></ha-form>
       ${color
@@ -353,8 +481,11 @@ export class HassEChartsNativeCardEditor extends LitElement {
   /** Writes the picker values into the series (or the item): the entity into its data reference (other keys stay). */
   private seriesChanged(row: SeriesRow, ev: CustomEvent): void {
     ev.stopPropagation();
-    const value = ev.detail.value as { entity?: string | string[]; name?: string; type?: string; color?: number[] };
-    const ref = { ...row.ref, ha_entity: value.entity };
+    const value = ev.detail.value as { entity?: string | string[]; name?: string; type?: string; color?: number[] } & Record<string, unknown>;
+    const shown = dataValues(row.ref!, !this.items);
+    const ref = applyDataValues({ ...row.ref, ha_entity: value.entity }, shown, value);
+    // One entity left: nothing to combine.
+    if (!Array.isArray(value.entity)) delete ref.combine;
     // A color only changes when the picker sent a different one: colors the picker cannot show (var(), EVAL) stay,
     // and so does the spelling of an unchanged one (Dodgerblue does not turn into #1e90ff).
     const before = row.entry.itemStyle?.color;

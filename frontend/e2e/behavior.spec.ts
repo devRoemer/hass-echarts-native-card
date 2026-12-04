@@ -1080,8 +1080,24 @@ test("the editor lists the series, adds and removes them (production bundle)", a
     return { before, formData, renamed, afterAdd, series: configs.at(-1).echarts.series };
   });
   expect(result.before).toBe(1);
-  expect(result.formData).toEqual({ entity: "sensor.power", name: "Power", type: "line", color: [30, 144, 255] });
+  expect(result.formData).toEqual({
+    entity: "sensor.power",
+    name: "Power",
+    type: "line",
+    color: [30, 144, 255],
+    // The collapsed Data section: everything at its default.
+    attribute: "",
+    fill: "null",
+    source: "auto",
+    period: "hour",
+    stat: "",
+    group_every: "",
+    group_func: "avg",
+    offset: "",
+  });
   expect(result.renamed).toMatchObject({ name: "Leistung", itemStyle: { color: "Dodgerblue" } });
+  // Renaming writes no data defaults into the reference.
+  expect(result.renamed.data).toEqual({ ha_entity: "sensor.power" });
   expect(result.afterAdd).toBe(2);
   expect(result.series).toHaveLength(1);
   expect(result.series[0].data.ha_entity).toBe("sensor.humidity");
