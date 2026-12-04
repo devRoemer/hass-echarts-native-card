@@ -31,11 +31,9 @@ _LOGGER = logging.getLogger(__name__)
 
 
 async def fetch_registry(session: aiohttp.ClientSession) -> RegistryInfo:
-    """Load the abbreviated package metadata."""
+    """Load the package metadata. The full document (about 70 kB compressed), as only it has the publish times."""
     try:
-        async with session.get(
-            REGISTRY_URL, headers={"Accept": "application/vnd.npm.install-v1+json"}, timeout=TIMEOUT
-        ) as resp:
+        async with session.get(REGISTRY_URL, headers={"Accept": "application/json"}, timeout=TIMEOUT) as resp:
             resp.raise_for_status()
             meta = await resp.json(content_type=None)
     except (aiohttp.ClientError, TimeoutError, ValueError) as err:

@@ -13,6 +13,8 @@ const keyOf = (k: HistoryFeedKey) => JSON.stringify([k.entityId, k.attribute ?? 
 
 export interface FeedHandle {
   feed: HistoryFeed;
+  /** This card needs no points before `before` any more (the feed keeps what other cards still need). */
+  trim(before: number): void;
   release(): void;
 }
 
@@ -24,11 +26,14 @@ export function acquireHistory(hass: HomeAssistant, key: HistoryFeedKey, onChang
     feeds.set(id, feed);
     feed.start();
   }
-  const unlisten = feed.listen(onChange);
+  // A listener of its own per card: onChange may be shared, the trim limit is not.
+  const listener = () => onChange();
+  const unlisten = feed.listen(listener);
   if (feed.loaded) queueMicrotask(onChange);
   const f = feed;
   return {
     feed: f,
+    trim: (before) => f.trimFor(listener, before),
     release() {
       unlisten();
       if (f.listenerCount === 0) {

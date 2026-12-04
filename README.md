@@ -42,7 +42,7 @@ Everything about the look of a chart comes from the ECharts docs. From this card
 2. **Settings → Devices & services → Add integration → ECharts Native Card.** Pick the ECharts version (latest is preselected). Home Assistant downloads it from the npm registry and serves it locally.
 3. Add the card to a dashboard (*ECharts Native Card* in the card picker) and reload the browser once.
 
-New ECharts releases show up under **Settings → Updates**. To switch to an older version, open the integration's options.
+New ECharts releases show up under **Settings → Updates**, 5 days after they are published. To switch to an older version, open the integration's options.
 The card needs ECharts 6 or newer, so older versions are not offered. After a switch, the file of the previous version
 stays until Home Assistant restarts, so dashboards that are already open keep working until they are reloaded.
 
@@ -587,7 +587,9 @@ Use double quotes around the whole string and single quotes inside it. Inside, y
   the card's tooltip and ECharts escape them. Your own tooltip `formatter` is different: ECharts writes what it returns as HTML, so escape
   entity text you put into it.
 - **The integration downloads ECharts only from the npm registry,** checks it against the registry's SHA-512
-  checksum and serves it from Home Assistant. Browsers never load code from the internet for this card.
+  checksum and serves it from Home Assistant. Browsers never load code from the internet for this card. The checksum
+  comes from the registry too, so it guards against a broken download, not against a bad release: a release is
+  offered only 5 days after it was published, so a broken or compromised one is usually withdrawn before you see it.
 
 ### What the card fills in
 

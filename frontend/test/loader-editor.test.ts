@@ -36,6 +36,8 @@ describe("loadECharts", () => {
     const { loadECharts } = await import("../src/echarts-loader");
     const p = loadECharts("/local/a.js");
     await Promise.resolve();
+    // Other cards still find their ECharts while ours loads.
+    expect((window as any).echarts).toBe(old);
     (window as any).echarts = ours;
     scripts[0].dispatchEvent(new Event("load"));
     expect((await p).echarts).toBe(ours);
@@ -71,6 +73,17 @@ describe("loadECharts", () => {
     const q = loadECharts("/local/empty.js");
     scripts[1].dispatchEvent(new Event("load"));
     await expect(q).rejects.toThrow("did not define window.echarts");
+  });
+
+  it("a script that leaves another card's ECharts as it is defined nothing", async () => {
+    const old = { name: "old" };
+    (window as any).echarts = old;
+    const { loadECharts } = await import("../src/echarts-loader");
+    const p = loadECharts("/local/empty.js");
+    await Promise.resolve();
+    scripts[0].dispatchEvent(new Event("load"));
+    await expect(p).rejects.toMatchObject({ code: "not_defined" });
+    expect((window as any).echarts).toBe(old);
   });
 
   it("finds the integration's ECharts version on the module URL", async () => {

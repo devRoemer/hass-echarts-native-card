@@ -17,6 +17,8 @@ STORAGE_DIR: Final = "hass_echarts_native_card"
 CONF_ECHARTS_VERSION: Final = "echarts_version"
 # The card uses ECharts 6 features (axisLabel.customValues, grid.outerBoundsMode, setTheme); older ones are not offered.
 MIN_ECHARTS_VERSION: Final = "6.0.0"
+# A release is offered this many days after it was published: a broken or compromised one is usually withdrawn by then.
+MIN_RELEASE_AGE_DAYS: Final = 5
 
 REGISTRY_HOST: Final = "registry.npmjs.org"
 REGISTRY_URL: Final = f"https://{REGISTRY_HOST}/echarts"
