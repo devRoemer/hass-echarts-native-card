@@ -623,6 +623,8 @@ test("a broken echarts_url shows an error", async ({ page }) => {
 
 test("a failed ECharts download is tried again, waiting longer each time", async ({ page }) => {
   await openHarness(page, "&noecharts=1");
+  // Only runFor moves the clock: the waits for the (real-time) requests below must not let the retry fire early.
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
   let requests = 0;
   let online = false;
   await page.route("**/local/flaky-echarts.js", (route) => {
@@ -630,18 +632,27 @@ test("a failed ECharts download is tried again, waiting longer each time", async
     return online ? route.continue({ url: route.request().url().replace("/local/flaky-echarts.js", "/hass_echarts_native_card/echarts/echarts-dev.js") }) : route.abort();
   });
   const { index } = await mount(page, { echarts_url: "/local/flaky-echarts.js", ...line("sensor.temp_living") });
+  // The clock is fake, but the script request is intercepted in real time: wait for each attempt and its failure
+  // (the card's next retry timer) before moving the clock on.
+  const failed = () =>
+    expect
+      .poll(() => page.evaluate((i) => { const el = (window as any).__mounted[i].el; return el.loadRetryTimer !== undefined && !el.rendering; }, index))
+      .toBe(true);
   for (let i = 0; i < 10; i++) await page.clock.runFor(500);
+  await failed();
   expect(await page.evaluate((i) => (window as any).__mounted[i].el._fatal, index)).toContain("/local/flaky-echarts.js");
   expect(requests).toBe(1);
   // Live data does not trigger more attempts; the retry does, after 5 s, then after 10 s.
   await page.clock.runFor(5_500);
-  expect(requests).toBe(2);
+  await expect.poll(() => requests).toBe(2);
+  await failed();
   await page.clock.runFor(5_500);
+  await page.waitForTimeout(300);
   expect(requests).toBe(2);
   online = true;
   await page.clock.runFor(5_000);
+  await expect.poll(() => requests).toBe(3);
   await settle(page, index);
-  expect(requests).toBe(3);
   const info = await inspect(page, index);
   expect(info.fatal).toBeUndefined();
   expect((info.series[0] as unknown[]).length).toBeGreaterThan(300);
