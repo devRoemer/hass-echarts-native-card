@@ -65,7 +65,10 @@ There is one ECharts version per browser page. The first one loaded wins.
 
 The card editor has fields for what every chart has: the card options (span, refresh, time zone, height, tap and hold
 actions), the title, and an entity picker per series with name, how to draw it and color (a pie, gauge or funnel lists
-its items instead). Everything else, such as a donut's `radius`, goes into the YAML field for the rest of the chart. The editor, the card's warnings and the
+its items instead). Each series has a collapsed **Data** section for its [data reference](#reference): attribute,
+how several entities are combined and unavailable values; for time series also the source (history or statistics with
+period and statistic), grouping and a shift in time. Everything else, such as a donut's `radius`, a heatmap's `pivot`
+or `EVAL:` code, goes into the YAML field for the rest of the chart. The editor, the card's warnings and the
 chart toolbox speak English and German. Switch to the code editor to paste the examples below; replace the entity IDs
 with your own.
 

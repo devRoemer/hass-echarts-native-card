@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { localize } from "../src/localize";
 import { GestureGuard } from "../src/actions";
-import { hexToRgb, seriesKind, spanValue, withKind } from "../src/editor";
+import { applyDataValues, dataValues, hexToRgb, seriesKind, spanValue, withKind } from "../src/editor";
 
 /** Scripts the loader adds; not inserted, so happy-dom does not fetch them. Tests fire load/error themselves. */
 let scripts: HTMLScriptElement[] = [];
@@ -241,13 +241,14 @@ describe("editor", () => {
     });
     const rows = el.shadowRoot.querySelectorAll(".row");
     expect(rows).toHaveLength(2);
-    expect(rows[0].querySelector("ha-form").data).toEqual({ entity: "sensor.a", name: "Old", type: "line" });
+    expect(rows[0].querySelector("ha-form").data).toMatchObject({ entity: "sensor.a", name: "Old", type: "line", group_every: "1h", group_func: "avg" });
     const typeField = rows[0].querySelector("ha-form").schema[1].schema[1];
     expect(typeField.selector.select.options.map((o: any) => o.value)).toEqual(["line", "area", "bar", "scatter"]);
     expect(rows[1].textContent).toContain("edit it in YAML");
     const yaml = el.shadowRoot.querySelector("ha-yaml-editor");
     yaml.setValue = vi.fn();
-    rows[0].querySelector("ha-form").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.b", name: "", type: "area" } } }));
+    const shown = rows[0].querySelector("ha-form").data;
+    rows[0].querySelector("ha-form").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...shown, entity: "sensor.b", name: "", type: "area" } } }));
     expect(events.at(-1).echarts.series[0]).toEqual({ type: "line", areaStyle: {}, data: { ha_entity: "sensor.b", group: { every: "1h", func: "avg" } } });
     expect(yaml.setValue).toHaveBeenCalledWith(events.at(-1).echarts);
   });
@@ -279,7 +280,7 @@ describe("editor", () => {
   it("edits pie slices as references in the pie's data, entity lists with a multi-picker", async () => {
     const { el, events } = await editor({ type: "x", echarts: { series: [{ type: "pie", radius: ["40%", "65%"], data: [{ ha_entity: ["sensor.a", "sensor.b"], combine: "sum" }] }] } });
     const form = el.shadowRoot.querySelector(".row ha-form");
-    expect(form.schema).toEqual([
+    expect(form.schema.slice(0, 2)).toEqual([
       { name: "entity", required: true, selector: { entity: { multiple: true } } },
       {
         type: "grid",
@@ -353,7 +354,7 @@ describe("editor", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).not.toContain("edit it in YAML");
     const form = rows[0].querySelector("ha-form");
-    expect(form.data).toEqual({ entity: "sensor.a", name: "" });
+    expect(form.data).toEqual({ entity: "sensor.a", name: "", attribute: "", fill: "null" });
     form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.a", name: "Humidity" } } }));
     expect(events.at(-1).echarts.series).toEqual([{ type: "gauge", min: 0, max: 100, data: [{ value: { ha_entity: "sensor.a" }, name: "Humidity" }] }]);
     el.setConfig(events.at(-1));
@@ -368,7 +369,78 @@ describe("editor", () => {
     expect(events.at(-1).echarts.series).toHaveLength(1);
     expect(events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a" }, { ha_entity: "sensor.b" }]);
     const funnel = await editor({ type: "x", echarts: { series: [{ type: "funnel", data: [{ name: "Grid", value: { ha_entity: "sensor.a" } }] }] } });
-    expect(funnel.el.shadowRoot.querySelector(".row ha-form").data).toEqual({ entity: "sensor.a", name: "Grid" });
+    expect(funnel.el.shadowRoot.querySelector(".row ha-form").data).toMatchObject({ entity: "sensor.a", name: "Grid" });
+  });
+
+  it("has a collapsed Data section per series with what every chart's references have", async () => {
+    const { el, events } = await editor({
+      type: "x",
+      echarts: {
+        series: [
+          { type: "bar", data: { ha_entity: ["sensor.a", "sensor.b"], combine: "diff" } },
+          { data: { ha_entity: "sensor.c", source: "statistics", period: "day", stat: "max", fill: "last", offset: "-1d" } },
+        ],
+      },
+    });
+    const forms = el.shadowRoot.querySelectorAll(".row ha-form");
+    const section = (form: any) => form.schema.find((f: any) => f.name === "data");
+    const names = (form: any) => section(form).schema.flatMap((f: any) => (f.type === "grid" ? f.schema : [f])).map((f: any) => f.name);
+    expect(section(forms[0])).toMatchObject({ type: "expandable", flatten: true });
+    // Combine only for a list of entities; period and statistic only for statistics; the function once grouped.
+    expect(names(forms[0])).toEqual(["attribute", "combine", "source", "group_every", "offset", "fill"]);
+    expect(names(forms[1])).toEqual(["attribute", "source", "period", "stat", "group_every", "offset", "fill"]);
+    expect(forms[1].data).toMatchObject({ source: "statistics", period: "day", stat: "max", fill: "last", offset: "-1d", group_every: "" });
+    expect(section(forms[0]).schema[0].selector).toEqual({ attribute: { entity_id: "sensor.a" } });
+    // Shapes (range, box …) and state/service sources stay YAML: no list entry for them, but shown when set there.
+    const sourceField = section(forms[0]).schema.find((f: any) => f.name === "source");
+    expect(sourceField.selector.select.options.map((o: any) => o.value)).toEqual(["auto", "history", "statistics"]);
+    // Grouping: an interval, then a value per interval.
+    const data = forms[0].data;
+    forms[0].dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...data, group_every: "1d" } } }));
+    expect(events.at(-1).echarts.series[0].data).toEqual({ ha_entity: ["sensor.a", "sensor.b"], combine: "diff", group: { every: "1d", func: "avg" } });
+    el.setConfig(events.at(-1));
+    await el.updateComplete;
+    const grouped = el.shadowRoot.querySelectorAll(".row ha-form")[0];
+    expect(names(grouped)).toContain("group_func");
+    expect(section(grouped).schema.flatMap((f: any) => f.schema ?? []).find((f: any) => f.name === "group_func").selector.select.options.map((o: any) => o.value)).toEqual([
+      "avg", "min", "max", "sum", "first", "last", "median", "delta", "increase", "diff",
+    ]);
+    // Back to one entity: nothing to combine.
+    grouped.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...grouped.data, entity: "sensor.a", group_func: "max" } } }));
+    expect(events.at(-1).echarts.series[0].data).toEqual({ ha_entity: "sensor.a", group: { every: "1d", func: "max" } });
+    // Leaving statistics drops its period and statistic; defaults are not written.
+    const stats = el.shadowRoot.querySelectorAll(".row ha-form")[1];
+    stats.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...stats.data, source: "auto", fill: "null", offset: "" } } }));
+    expect(events.at(-1).echarts.series[1].data).toEqual({ ha_entity: "sensor.c" });
+  });
+
+  it("writes only the data keys the user changed, keeping YAML as written", () => {
+    const ref = { ha_entity: ["sensor.a", "sensor.b"], combine: "sum", period: "hour", source: "auto", group: { func: "raw" }, pivot: "day", transform: "EVAL:(x) => x" };
+    const shown = dataValues(ref, true);
+    expect(shown).toMatchObject({ combine: "sum", source: "auto", group_every: "", group_func: "raw" });
+    // Nothing changed (e.g. only the name): every key stays, defaults included.
+    expect(applyDataValues(ref, shown, { ...shown })).toEqual(ref);
+    expect(applyDataValues(ref, shown, { ...shown, attribute: "power" })).toEqual({ ...ref, attribute: "power" });
+    // A typed interval, a group without one stays "raw".
+    expect(applyDataValues(ref, shown, { ...shown, group_every: "30m" }).group).toEqual({ every: "30m", func: "raw" });
+    expect(applyDataValues({ ha_entity: "sensor.a", group: { every: "1h", func: "max" } }, dataValues({ ha_entity: "sensor.a", group: { every: "1h", func: "max" } }, true), { group_every: "", group_func: "max" })).toEqual({
+      ha_entity: "sensor.a",
+    });
+    // Pie slices and gauges: no time-series keys.
+    expect(Object.keys(dataValues({ ha_entity: "sensor.a" }, false))).toEqual(["attribute", "fill"]);
+  });
+
+  it("names the Data fields in the HA language", async () => {
+    const { el } = await editor({ type: "x", echarts: { series: [{ data: { ha_entity: "sensor.a", source: "statistics" } }] } });
+    el.hass = { states: {}, locale: { language: "de" }, language: "de" };
+    await el.updateComplete;
+    const form = el.shadowRoot.querySelector(".row ha-form");
+    expect(form.computeLabel({ name: "data" })).toBe("Daten");
+    expect(form.computeLabel({ name: "group_every" })).toBe("Gruppieren");
+    expect(form.computeHelper({ name: "offset" })).toContain("gestern");
+    const section = form.schema.find((f: any) => f.name === "data");
+    const stat = section.schema.find((f: any) => f.type === "grid").schema[1];
+    expect(stat.selector.select.options.map((o: any) => o.label)).toEqual(["Automatisch", "Mittelwert", "Minimum", "Maximum", "Summe", "Zustand (Zählerstand)", "Änderung"]);
   });
 
   it("edits the title as plain text, leaves live titles to YAML", async () => {
