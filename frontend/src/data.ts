@@ -155,7 +155,7 @@ export class SeriesSource implements DataSource {
 
   /** Lets the shared feed forget samples the displayed range no longer needs. */
   trim(rangeStart: number): void {
-    this.feed?.feed.trim(rangeStart + this.offset);
+    this.feed?.trim(rangeStart + this.offset);
   }
 
   stop(): void {

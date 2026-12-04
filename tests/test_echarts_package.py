@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 import types
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Import the module without running the integration's __init__ (which needs Home Assistant).
@@ -35,34 +36,70 @@ def sri(data: bytes) -> str:
     return "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
 
 
+NOW = datetime(2026, 12, 4, 12, tzinfo=UTC)
+OLD = "2026-05-19T17:52:11.076Z"
+
+
+def registry(versions: list[str], latest: str | None = None, time: dict[str, str] | None = None) -> dict:
+    """Registry metadata as npm sends it: versions with their dist, publish times (all long ago unless given)."""
+    meta: dict = {"versions": {v: {"dist": {"tarball": v}} for v in versions}, "time": {v: OLD for v in versions} | (time or {})}
+    if latest:
+        meta["dist-tags"] = {"latest": latest}
+    return meta
+
+
 class ParseRegistryTest(unittest.TestCase):
     def test_sorts_stable_versions_newest_first(self) -> None:
-        meta = {
-            "dist-tags": {"latest": "6.1.0"},
-            "versions": {v: {"dist": {"tarball": v}} for v in ["4.7.0", "8.10.0-rc.1", "6.1.0", "8.10.0", "10.0.0"]},
-        }
-        info = echarts_package.parse_registry(meta)
+        info = echarts_package.parse_registry(registry(["4.7.0", "8.10.0-rc.1", "6.1.0", "8.10.0", "10.0.0"], "6.1.0"), NOW)
         self.assertEqual(info.versions, ["10.0.0", "8.10.0", "6.1.0"])
         self.assertEqual(info.latest, "6.1.0")
 
     def test_leaves_out_versions_before_6(self) -> None:
         """The card needs ECharts 6; older versions are neither offered nor installable via the update entity."""
-        meta = {"dist-tags": {"latest": "6.1.0"}, "versions": {v: {"dist": {}} for v in ["3.8.5", "4.9.0", "5.6.0", "6.0.0", "6.1.0"]}}
-        info = echarts_package.parse_registry(meta)
+        info = echarts_package.parse_registry(registry(["3.8.5", "4.9.0", "5.6.0", "6.0.0", "6.1.0"], "6.1.0"), NOW)
         self.assertEqual(info.versions, ["6.1.0", "6.0.0"])
         self.assertEqual(set(info.dist), {"6.1.0", "6.0.0"})
 
     def test_only_old_versions(self) -> None:
         with self.assertRaises(echarts_package.EChartsPackageError):
-            echarts_package.parse_registry({"versions": {"5.6.0": {}}})
+            echarts_package.parse_registry(registry(["5.6.0"]), NOW)
 
     def test_latest_falls_back_to_newest_stable(self) -> None:
-        meta = {"dist-tags": {"latest": "9.0.0-beta"}, "versions": {"6.0.0": {}, "9.0.0-beta": {}}}
-        self.assertEqual(echarts_package.parse_registry(meta).latest, "6.0.0")
+        self.assertEqual(echarts_package.parse_registry(registry(["6.0.0", "9.0.0-beta"], "9.0.0-beta"), NOW).latest, "6.0.0")
 
     def test_no_versions(self) -> None:
         with self.assertRaises(echarts_package.EChartsPackageError):
-            echarts_package.parse_registry({"versions": {}})
+            echarts_package.parse_registry(registry([]), NOW)
+
+    def test_releases_are_offered_after_5_days(self) -> None:
+        """A broken or compromised release is usually withdrawn within days; until then the previous one stays latest."""
+        meta = registry(["6.1.0", "6.2.0"], "6.2.0", time={"6.2.0": "2026-11-30T12:00:01Z"})
+        info = echarts_package.parse_registry(meta, NOW)
+        self.assertEqual(info.versions, ["6.1.0"])
+        self.assertEqual(info.latest, "6.1.0")
+        self.assertNotIn("6.2.0", info.dist)
+        meta["time"]["6.2.0"] = "2026-11-29T12:00:00Z"
+        self.assertEqual(echarts_package.parse_registry(meta, NOW).latest, "6.2.0")
+
+    def test_versions_without_publish_time_are_left_out(self) -> None:
+        meta = registry(["6.0.0", "6.1.0"], "6.1.0")
+        del meta["time"]["6.1.0"]
+        meta["time"]["6.0.0"] = "not a date"
+        with self.assertRaises(echarts_package.EChartsPackageError):
+            echarts_package.parse_registry(meta, NOW)
+        meta["time"] = {"6.0.0": "2026-05-19T17:52:11"}  # no time zone
+        with self.assertRaises(echarts_package.EChartsPackageError):
+            echarts_package.parse_registry(meta, NOW)
+
+    def test_unexpected_metadata(self) -> None:
+        """Whatever the registry (or a proxy in between) answers, the result is an EChartsPackageError."""
+        for meta in [None, [], "html", {"versions": []}, {"versions": {"6.1.0": "x"}, "time": {"6.1.0": OLD}}, {"versions": {"6.1.0": {"dist": []}}, "time": {"6.1.0": OLD}}]:
+            with self.assertRaises(echarts_package.EChartsPackageError, msg=repr(meta)):
+                echarts_package.parse_registry(meta, NOW)
+        meta = registry(["6.1.0"])
+        meta["dist-tags"] = "6.1.0"
+        meta["time"]["created"] = 5
+        self.assertEqual(echarts_package.parse_registry(meta, NOW).latest, "6.1.0")
 
 
 class IntegrityTest(unittest.TestCase):

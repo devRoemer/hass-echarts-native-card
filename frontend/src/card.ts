@@ -24,6 +24,9 @@ const MAX_DATA_WAIT = 60_000;
 const FIRST_DATA_WAIT = 5000;
 /** After a touch ends, the tooltip is hidden again after this long (past ECharts' tooltip throttle). */
 const TOUCH_TIP_SETTLE = 300;
+/** After ECharts could not be fetched (HA restarting, network gone), the next try waits this long, doubling up to the max. */
+const LOAD_RETRY_MIN = 5000;
+const LOAD_RETRY_MAX = 300_000;
 /** The translated text for each way loading ECharts can fail. */
 const LOAD_ERRORS = { missing: "warn.echarts_missing", not_defined: "warn.echarts_not_defined", load_failed: "warn.echarts_load_failed" } as const;
 
@@ -94,6 +97,8 @@ export class HassEChartsNativeCard extends LitElement {
   private resize?: ResizeObserver;
   private gesture?: GestureGuard;
   private loadWarning?: string;
+  private loadRetryTimer?: number;
+  private loadRetryDelay = LOAD_RETRY_MIN;
   /** The series as last sent to the chart (data updates merge into it), for the tooltip. */
   private shownSeries?: unknown[];
   /** Series and item under the pointer when the current press began, for a hold on them. */
@@ -241,6 +246,8 @@ export class HassEChartsNativeCard extends LitElement {
     this.stopSources();
     this.generation++;
     this.disposeChart();
+    clearTimeout(this.loadRetryTimer);
+    this.loadRetryTimer = undefined;
   }
 
   protected override firstUpdated(_changed: PropertyValues): void {
@@ -427,8 +434,7 @@ export class HassEChartsNativeCard extends LitElement {
   private seriesData(): Map<FoundRef, SeriesPoint[]> {
     const data = new Map<FoundRef, SeriesPoint[]>();
     const now = Date.now();
-    if (typeof this.config.span === "string") this.range = resolveSpan(this.config.span, now, this.timeZone);
-    const range = this.range!;
+    this.moveRange(now);
     const shown = this.zoom.shown()!;
     const pad = this.zoom.padding(shown);
     for (const [r, source] of this.sources) {
@@ -450,10 +456,25 @@ export class HassEChartsNativeCard extends LitElement {
           transform: transform ? (x, t) => transform(x, t, this._hass) : undefined,
         }),
       );
-      // While zoomed out, the feed keeps what the window shows (the part before the span comes from PastData).
-      source.trim(Math.min(range.start, shown.start - pad) - 3_600_000);
     }
+    this.trimSources();
     return data;
+  }
+
+  /** A rolling span ends now: its range moves along. */
+  private moveRange(now: number): void {
+    if (typeof this.config.span === "string") this.range = resolveSpan(this.config.span, now, this.timeZone);
+  }
+
+  /**
+   * Lets the feeds forget the points this card no longer shows. While zoomed out, the feed keeps what the window shows
+   * (the part before the span comes from PastData).
+   */
+  private trimSources(): void {
+    const shown = this.zoom.shown();
+    if (!this.range || !shown) return;
+    const before = Math.min(this.range.start, shown.start - this.zoom.padding(shown)) - 3_600_000;
+    for (const source of this.sources.values()) source.trim(before);
   }
 
   /** The visible x window of the chart (after dataZoom). */
@@ -485,8 +506,15 @@ export class HassEChartsNativeCard extends LitElement {
   private async renderChart(): Promise<void> {
     // Wait for the first size measurement (it decides the height mode); onResize schedules again.
     if (!this._hass || !this.config || !this.isConnected || !this.container || !this.width) return;
-    // Off-screen or in a hidden tab: nothing to draw; the next render picks up all changes.
-    if (!this.visible || document.hidden) return;
+    // Off-screen or in a hidden tab: nothing to draw; the next render picks up all changes. The feeds still forget
+    // what the span moved past, or they would grow for as long as the card stays hidden.
+    if (!this.visible || document.hidden) {
+      if (this.running) {
+        this.moveRange(Date.now());
+        this.trimSources();
+      }
+      return;
+    }
     // After a start (the first chart, a refresh, a fixed span moving on) the chart waits for the data (up to
     // FIRST_DATA_WAIT) instead of drawing empty and filling in later; until then a chart keeps showing the old data.
     const waiting = [...this.sources.values()].some((s) => !s.loaded);
@@ -496,6 +524,8 @@ export class HassEChartsNativeCard extends LitElement {
       this.firstDataTimer = window.setTimeout(() => this.scheduleRender(), left);
       return;
     }
+    // Loading ECharts failed: only the retry timer tries again, not every data change.
+    if (!this.echarts && this.loadRetryTimer !== undefined) return;
     // One render at a time; changes that arrive meanwhile are picked up by a follow-up render.
     if (this.rendering) return;
     this.rendering = true;
@@ -506,6 +536,7 @@ export class HassEChartsNativeCard extends LitElement {
         if (generation !== this.generation || !this.isConnected) return;
         this.loadWarning = ignored && localize(this._hass, "warn.echarts_url_ignored", ignored);
         this.echarts = echarts;
+        this.loadRetryDelay = LOAD_RETRY_MIN;
       }
       // The locale is fixed when the chart is created: another language needs a new chart.
       const locale = this.registerLocale();
@@ -554,10 +585,23 @@ export class HassEChartsNativeCard extends LitElement {
       this._fatal = undefined;
     } catch (e: any) {
       this._fatal = e instanceof EChartsLoadError ? localize(this._hass, LOAD_ERRORS[e.code], { url: e.url ?? "" }) : (e?.message ?? String(e));
+      // A missing or wrong ECharts is a setup problem; a download that failed may work later.
+      if (e instanceof EChartsLoadError && e.code === "load_failed" && generation === this.generation) this.retryLoad();
     } finally {
       this.rendering = false;
       if ((this.dirtyData || this.dirtyOptions) && generation === this.generation && !this._fatal) this.scheduleRender();
     }
+  }
+
+  /** Tries to load ECharts again later, waiting longer after each failure. */
+  private retryLoad(): void {
+    clearTimeout(this.loadRetryTimer);
+    const delay = this.loadRetryDelay;
+    this.loadRetryDelay = Math.min(delay * 2, LOAD_RETRY_MAX);
+    this.loadRetryTimer = window.setTimeout(() => {
+      this.loadRetryTimer = undefined;
+      this.scheduleRender(true);
+    }, delay);
   }
 
   /** Registers the ECharts locale of the HA language (month and day names, toolbox texts) and returns its name. */

@@ -10,11 +10,12 @@ import re
 import tarfile
 import tempfile
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .const import ECHARTS_FILE_PREFIX, MIN_ECHARTS_VERSION, REGISTRY_HOST
+from .const import ECHARTS_FILE_PREFIX, MIN_ECHARTS_VERSION, MIN_RELEASE_AGE_DAYS, REGISTRY_HOST
 
 # The full browser build inside the npm package: every chart type and component, defines window.echarts.
 BUNDLE_CANDIDATES = ("package/dist/echarts.min.js",)
@@ -42,14 +43,46 @@ def parse_version(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def parse_registry(meta: dict[str, Any]) -> RegistryInfo:
-    """Extract the stable versions the card supports (newest first) and their download info."""
-    versions = meta.get("versions") or {}
+def _published(times: dict[str, Any], version: str) -> datetime | None:
+    """When the registry says `version` was published ("2026-05-19T17:52:11.076Z")."""
+    try:
+        published = datetime.fromisoformat(times[version])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return published if published.tzinfo else None
+
+
+def parse_registry(meta: Any, now: datetime | None = None) -> RegistryInfo:
+    """Extract the stable versions the card supports (newest first) and their download info. Only versions published
+    at least MIN_RELEASE_AGE_DAYS ago count: until then a broken or compromised release may still be withdrawn."""
+    if not isinstance(meta, dict) or not isinstance(meta.get("versions"), dict):
+        raise EChartsPackageError("unexpected answer from the npm registry")
+    versions = meta["versions"]
+    times = meta.get("time") if isinstance(meta.get("time"), dict) else {}
+    newest_allowed = (now or datetime.now(UTC)) - timedelta(days=MIN_RELEASE_AGE_DAYS)
     minimum = parse_version(MIN_ECHARTS_VERSION)
-    stable = sorted((v for v in versions if _STABLE.match(v) and parse_version(v) >= minimum), key=parse_version, reverse=True)
+    stable = sorted(
+        (
+            v
+            for v, data in versions.items()
+            if isinstance(v, str)
+            and _STABLE.match(v)
+            and parse_version(v) >= minimum
+            and isinstance(data, dict)
+            and isinstance(data.get("dist", {}), dict)
+            and (published := _published(times, v)) is not None
+            and published <= newest_allowed
+        ),
+        key=parse_version,
+        reverse=True,
+    )
     if not stable:
-        raise EChartsPackageError(f"the npm registry lists no ECharts version from {MIN_ECHARTS_VERSION} on")
-    latest = meta.get("dist-tags", {}).get("latest")
+        raise EChartsPackageError(
+            f"the npm registry lists no ECharts version from {MIN_ECHARTS_VERSION} on that was published "
+            f"{MIN_RELEASE_AGE_DAYS} days ago or earlier"
+        )
+    tags = meta.get("dist-tags")
+    latest = tags.get("latest") if isinstance(tags, dict) else None
     if latest not in stable:
         latest = stable[0]
     return RegistryInfo(latest=latest, versions=stable, dist={v: versions[v].get("dist", {}) for v in stable})

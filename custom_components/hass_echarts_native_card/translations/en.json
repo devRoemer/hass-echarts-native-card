@@ -8,7 +8,7 @@
           "echarts_version": "ECharts version"
         },
         "data_description": {
-          "echarts_version": "Pick the version whose documentation you follow. New versions show up under Settings → Updates."
+          "echarts_version": "Pick the version whose documentation you follow. New versions show up under Settings → Updates, {min_age_days} days after they are published, so that a broken or compromised release can be withdrawn first."
         }
       }
     },
@@ -28,7 +28,7 @@
           "echarts_version": "ECharts version"
         },
         "data_description": {
-          "echarts_version": "Switching versions reloads the card. Reload open browser tabs afterwards."
+          "echarts_version": "Switching versions reloads the card. Reload open browser tabs afterwards. New releases are offered {min_age_days} days after they are published, so that a broken or compromised release can be withdrawn first."
         },
         "description": "ECharts is downloaded from the npm registry. It is licensed under Apache 2.0: [ECharts license (Apache 2.0)]({license_url})"
       }

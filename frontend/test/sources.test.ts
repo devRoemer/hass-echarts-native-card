@@ -14,13 +14,17 @@ const NOW = Date.parse("2026-11-28T12:00:00Z");
 
 interface FakeHass extends HomeAssistant {
   emit(msg: unknown): void;
+  /** A WebSocket reconnect: earlier subscriptions are gone, "ready" fires. */
+  reconnect(): void;
   subs: Record<string, any>[];
+  subOptions: unknown[];
   unsubs: number;
   ws: Record<string, any>[];
 }
 
 function fakeHass(states: Record<string, Partial<HassEntity>> = {}, stats: Record<string, unknown[]> = {}): FakeHass {
-  const callbacks: ((m: unknown) => void)[] = [];
+  let callbacks: ((m: unknown) => void)[] = [];
+  const ready = new Set<() => void>();
   const h: FakeHass = {
     states: Object.fromEntries(
       Object.entries(states).map(([id, s]) => [id, { entity_id: id, state: "1", attributes: {}, last_changed: "", last_updated: "", ...s }]),
@@ -30,13 +34,21 @@ function fakeHass(states: Record<string, Partial<HassEntity>> = {}, stats: Recor
     language: "en",
     themes: {},
     subs: [],
+    subOptions: [],
     unsubs: 0,
     ws: [],
     emit: (m) => callbacks.forEach((cb) => cb(m)),
+    reconnect: () => {
+      callbacks = [];
+      ready.forEach((fn) => fn());
+    },
     connection: {
-      subscribeMessage: async (cb: any, msg) => {
+      addEventListener: (_event, fn) => ready.add(fn),
+      removeEventListener: (_event, fn) => ready.delete(fn),
+      subscribeMessage: async (cb: any, msg, options) => {
         callbacks.push(cb);
         h.subs.push(msg);
+        h.subOptions.push(options);
         return async () => {
           h.unsubs++;
         };
@@ -109,6 +121,48 @@ describe("HistoryFeed", () => {
     expect(feed.points.map((p) => p[0])).toEqual([1000, 2000, 3000, 4000]);
   });
 
+  it("after a reconnect subscribes again from the newest point, not from the start", async () => {
+    const hass = fakeHass();
+    const feed = new HistoryFeed(hass, { entityId: "sensor.a", start: NOW - 30 * D });
+    feed.start();
+    await flush();
+    // The library's own resubscribe would ask for everything since the start again.
+    expect(hass.subOptions[0]).toEqual({ resubscribe: false });
+    hass.emit({ states: { "sensor.a": [{ s: "1", lu: (NOW - 30 * D) / 1000 }, { s: "2", lu: (NOW - H) / 1000 }] } });
+    hass.reconnect();
+    await flush();
+    expect(hass.subs).toHaveLength(2);
+    expect(hass.subs[1].start_time).toBe(new Date(NOW - H).toISOString());
+    expect(hass.unsubs).toBe(0);
+    // HA sends the state in effect at the start (clamped to it), then what was missed.
+    hass.emit({ states: { "sensor.a": [{ s: "2", lu: (NOW - H) / 1000 }, { s: "3", lu: (NOW - 60e3) / 1000 }] } });
+    expect(feed.points).toEqual([
+      [NOW - 30 * D, 1],
+      [NOW - H, 2],
+      [NOW - 60e3, 3],
+    ]);
+    feed.stop();
+    hass.reconnect();
+    await flush();
+    expect(hass.subs).toHaveLength(2);
+  });
+
+  it("a past range is not fetched again after a reconnect once it arrived", async () => {
+    const hass = fakeHass();
+    const feed = new HistoryFeed(hass, { entityId: "sensor.a", start: NOW - 2 * D, end: NOW - D });
+    feed.start();
+    await flush();
+    hass.reconnect();
+    await flush();
+    // Not arrived yet: asked again, for the whole range.
+    expect(hass.subs).toHaveLength(2);
+    expect(hass.subs[1].start_time).toBe(new Date(NOW - 2 * D).toISOString());
+    hass.emit({ states: { "sensor.a": [{ s: "1", lu: (NOW - 2 * D) / 1000 }] } });
+    hass.reconnect();
+    await flush();
+    expect(hass.subs).toHaveLength(2);
+  });
+
   it("ignores messages for other entities", async () => {
     const hass = fakeHass();
     const feed = new HistoryFeed(hass, { entityId: "sensor.a", start: 0 });
@@ -164,6 +218,32 @@ describe("store", () => {
     await flush();
     expect(hass.unsubs).toBe(2);
     expect(_feedCount()).toBe(0);
+  });
+
+  it("a shared feed only drops what no card needs", async () => {
+    // A 24h card and a 25h card mounted an hour later start at the same minute and share the feed.
+    const hass = fakeHass();
+    const day = acquireHistory(hass, { entityId: "sensor.a", start: NOW - D }, () => undefined);
+    const longer = acquireHistory(hass, { entityId: "sensor.a", start: NOW - D }, () => undefined);
+    expect(longer.feed).toBe(day.feed);
+    const feed = day.feed;
+    feed.points = [
+      [NOW - D, 1],
+      [NOW - 20 * H, 2],
+      [NOW - 10 * H, 3],
+      [NOW, 4],
+    ];
+    day.trim(NOW - 12 * H);
+    // The longer card has not trimmed yet: it may still need everything.
+    expect(feed.points).toHaveLength(4);
+    longer.trim(NOW - 21 * H);
+    expect(feed.points.map((p) => p[1])).toEqual([1, 2, 3, 4]);
+    longer.trim(NOW - 15 * H);
+    expect(feed.points.map((p) => p[1])).toEqual([2, 3, 4]);
+    longer.release();
+    day.trim(NOW - 9 * H);
+    expect(feed.points.map((p) => p[1])).toEqual([3, 4]);
+    day.release();
   });
 
   it("shares identical statistics requests for a minute", async () => {
