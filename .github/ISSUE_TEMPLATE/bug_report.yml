@@ -55,7 +55,7 @@ body:
     attributes:
       label: Card version
       description: Settings → Marketplace → ECharts Native Card.
-      placeholder: "1.2.0"
+      placeholder: "1.3.0"
     validations:
       required: true
 
