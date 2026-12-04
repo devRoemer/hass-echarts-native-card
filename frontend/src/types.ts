@@ -14,7 +14,10 @@ export interface HassEntityRegistryDisplayEntry {
 }
 
 export interface HassConnection {
-  subscribeMessage<T>(callback: (msg: T) => void, msg: Record<string, unknown>): Promise<() => Promise<void>>;
+  subscribeMessage<T>(callback: (msg: T) => void, msg: Record<string, unknown>, options?: { resubscribe?: boolean }): Promise<() => Promise<void>>;
+  /** "ready" fires after every reconnect (home-assistant-js-websocket). */
+  addEventListener?(event: "ready", listener: () => void): void;
+  removeEventListener?(event: "ready", listener: () => void): void;
 }
 
 export interface HomeAssistant {

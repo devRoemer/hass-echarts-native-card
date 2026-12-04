@@ -15,7 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.hass_echarts_native_card.echarts_package import EChartsPackageError
-from custom_components.hass_echarts_native_card.const import CARD_VERSION, CONF_ECHARTS_VERSION, DOMAIN, LICENSE_URL
+from custom_components.hass_echarts_native_card.const import CARD_VERSION, CONF_ECHARTS_VERSION, DOMAIN, LICENSE_URL, MIN_RELEASE_AGE_DAYS
 
 DOMAIN_PATH = "custom_components.hass_echarts_native_card"
 
@@ -39,7 +39,7 @@ async def _stored(hass: HomeAssistant) -> dict[str, bytes]:
 async def test_flow_installs_the_chosen_version(hass: HomeAssistant, registry, bundle_download, frontend) -> None:
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert result["type"] is FlowResultType.FORM
-    assert result["description_placeholders"] == {"license_url": LICENSE_URL}
+    assert result["description_placeholders"] == {"license_url": LICENSE_URL, "min_age_days": str(MIN_RELEASE_AGE_DAYS)}
     schema = result["data_schema"].schema
     key = next(iter(schema))
     assert key.default() == "6.1.0"
@@ -177,7 +177,7 @@ async def test_options_flow_switches_version(hass: HomeAssistant, registry, bund
     entry = await _setup(hass, "6.1.0")
     result = await hass.config_entries.options.async_init(entry.entry_id)
     assert result["type"] is FlowResultType.FORM
-    assert result["description_placeholders"] == {"license_url": LICENSE_URL}
+    assert result["description_placeholders"] == {"license_url": LICENSE_URL, "min_age_days": str(MIN_RELEASE_AGE_DAYS)}
     result = await hass.config_entries.options.async_configure(result["flow_id"], {CONF_ECHARTS_VERSION: "6.0.0"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
@@ -185,6 +185,19 @@ async def test_options_flow_switches_version(hass: HomeAssistant, registry, bund
     assert_card_urls(frontend.js_urls, "6.0.0")
     # Each version has its own file. Pages opened before the switch may still load 6.1.0 until they are reloaded.
     assert sorted(await _stored(hass)) == ["echarts-6.0.0.js", "echarts-6.1.0.js"]
+
+
+async def test_options_flow_keeps_the_versions_it_showed(hass: HomeAssistant, registry, bundle_download, frontend) -> None:
+    """The registry going away between showing the form and submitting it does not lose the choice."""
+    entry = await _setup(hass, "6.1.0")
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    calls = registry.await_count
+    registry.side_effect = EChartsPackageError("offline")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {CONF_ECHARTS_VERSION: "6.0.0"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert registry.await_count == calls
+    await hass.async_block_till_done()
+    assert entry.data == {CONF_ECHARTS_VERSION: "6.0.0"}
 
 
 async def test_setup_after_start_removes_other_versions(hass: HomeAssistant, registry, bundle_download, frontend) -> None:

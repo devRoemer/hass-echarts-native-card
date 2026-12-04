@@ -35,23 +35,27 @@ function injectScript(url: string): Promise<void> {
     script.src = url;
     script.async = true;
     script.onload = () => resolve();
-    script.onerror = () => reject(new EChartsLoadError("load_failed", `could not load ECharts from ${url}`, url));
+    script.onerror = () => {
+      // A retry adds a new script element.
+      script.remove();
+      reject(new EChartsLoadError("load_failed", `could not load ECharts from ${url}`, url));
+    };
     document.head.appendChild(script);
   });
 }
 
-/** Loads an ECharts build and returns it, leaving a `window.echarts` another card relies on in place. */
+/**
+ * Loads an ECharts build and returns it, leaving a `window.echarts` another card relies on in place. The build sets
+ * the global while it runs; the load event fires right after, in the same task, so the other card's ECharts is back
+ * before any other code runs, and is never missing while ours loads.
+ */
 async function loadScriptKeepingGlobal(url: string): Promise<any> {
   const previous = window.echarts;
-  window.echarts = undefined;
-  try {
-    await injectScript(url);
-    const ours = window.echarts;
-    if (!ours) throw new EChartsLoadError("not_defined", `${url} did not define window.echarts`, url);
-    return ours;
-  } finally {
-    if (previous) window.echarts = previous;
-  }
+  await injectScript(url);
+  const ours = window.echarts;
+  if (previous) window.echarts = previous;
+  if (!ours || ours === previous) throw new EChartsLoadError("not_defined", `${url} did not define window.echarts`, url);
+  return ours;
 }
 
 /** Loading failed in a way the card explains in the HA language. */

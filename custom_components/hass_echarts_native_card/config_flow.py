@@ -12,10 +12,11 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
 from .echarts_package import EChartsPackageError, RegistryInfo
-from .const import CONF_ECHARTS_VERSION, DOMAIN, LICENSE_URL
+from .const import CONF_ECHARTS_VERSION, DOMAIN, LICENSE_URL, MIN_RELEASE_AGE_DAYS
 from .installer import fetch_registry, get_installer
 
 MAX_LISTED_VERSIONS = 40
+PLACEHOLDERS = {"license_url": LICENSE_URL, "min_age_days": str(MIN_RELEASE_AGE_DAYS)}
 
 
 def _version_schema(info: RegistryInfo, default: str) -> vol.Schema:
@@ -61,7 +62,7 @@ class EChartsConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=_version_schema(self._info, self._info.latest),
             errors=errors,
-            description_placeholders={"license_url": LICENSE_URL},
+            description_placeholders=PLACEHOLDERS,
         )
 
     @staticmethod
@@ -73,12 +74,19 @@ class EChartsConfigFlow(ConfigFlow, domain=DOMAIN):
 class EChartsOptionsFlow(OptionsFlow):
     """Switch to another version, e.g. to downgrade."""
 
+    def __init__(self) -> None:
+        self._info: RegistryInfo | None = None
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
-        try:
-            info = await fetch_registry(async_get_clientsession(self.hass))
-        except EChartsPackageError:
-            return self.async_abort(reason="cannot_connect")
+        # Fetched once per flow: the versions shown in the form are the ones installed on submit, also when the
+        # registry has gone away meanwhile.
+        if self._info is None:
+            try:
+                self._info = await fetch_registry(async_get_clientsession(self.hass))
+            except EChartsPackageError:
+                return self.async_abort(reason="cannot_connect")
+        info = self._info
 
         current = self.config_entry.data[CONF_ECHARTS_VERSION]
         if user_input is not None:
@@ -96,5 +104,5 @@ class EChartsOptionsFlow(OptionsFlow):
             step_id="init",
             data_schema=_version_schema(info, current),
             errors=errors,
-            description_placeholders={"license_url": LICENSE_URL},
+            description_placeholders=PLACEHOLDERS,
         )

@@ -28,9 +28,11 @@ export class HistoryFeed {
   loaded = false;
   error?: string;
   private unsub?: Promise<() => Promise<void>>;
-  private listeners = new Set<() => void>();
+  /** Each listener and the time before which it needs no points (see trimFor). */
+  private listeners = new Map<() => void, number>();
   /** With minimal responses only the first state carries attributes. */
   private lastAttrs?: Record<string, unknown>;
+  private stopped = false;
 
   constructor(
     private hass: HomeAssistant,
@@ -38,7 +40,12 @@ export class HistoryFeed {
   ) {}
 
   start(): void {
-    const { entityId, attribute, start, end } = this.key;
+    this.subscribe(this.key.start);
+    this.hass.connection.addEventListener?.("ready", this.onReconnect);
+  }
+
+  private subscribe(start: number): void {
+    const { entityId, attribute, end } = this.key;
     const msg: Record<string, unknown> = {
       type: "history/stream",
       entity_ids: [entityId],
@@ -48,13 +55,30 @@ export class HistoryFeed {
       significant_changes_only: false,
     };
     if (end !== undefined) msg.end_time = new Date(end).toISOString();
-    this.unsub = this.hass.connection.subscribeMessage<StreamMessage>((m) => this.onMessage(m), msg);
-    this.unsub.catch((e) => {
+    // No automatic resubscribe: it would send this message again after every reconnect, i.e. the whole history since
+    // the feed started (weeks on a wall tablet). onReconnect subscribes again from the newest point instead.
+    const unsub = this.hass.connection.subscribeMessage<StreamMessage>((m) => this.onMessage(m), msg, { resubscribe: false });
+    this.unsub = unsub;
+    unsub.catch((e) => {
+      if (this.unsub !== unsub || this.stopped) return;
       this.error = e?.message ?? String(e);
       this.loaded = true;
       this.emit();
     });
   }
+
+  /**
+   * After a reconnect: the subscription died with the old connection. Its unsubscribe must not be called (command IDs
+   * start over, so it would end another subscription). The new one starts at the newest point: HA sends the state in
+   * effect then (time clamped to the start), which merges with that point, and everything after it.
+   */
+  private onReconnect = (): void => {
+    if (this.stopped) return;
+    // A past range is complete once it arrived.
+    if (this.key.end !== undefined && this.loaded && !this.error) return;
+    this.error = undefined;
+    this.subscribe(this.points[this.points.length - 1]?.[0] ?? this.key.start);
+  };
 
   private onMessage(msg: StreamMessage): void {
     const states = msg.states?.[this.key.entityId] ?? [];
@@ -78,15 +102,25 @@ export class HistoryFeed {
     this.emit();
   }
 
-  /** Drops points that no listener needs any more (rolling spans), keeping one before `before`. */
+  /** Drops points before `before`, keeping the one in effect then. */
   trim(before: number): void {
     let i = 0;
     while (i + 1 < this.points.length && this.points[i + 1][0] < before) i++;
     if (i > 0) this.points.splice(0, i);
   }
 
+  /**
+   * One listener needs no points before `before` any more. Cards with different spans can share a feed (the key is
+   * only the start), so the feed only drops what no listener needs; a listener that never trimmed keeps everything.
+   */
+  trimFor(listener: () => void, before: number): void {
+    if (!this.listeners.has(listener)) return;
+    this.listeners.set(listener, before);
+    this.trim(Math.min(...this.listeners.values()));
+  }
+
   listen(fn: () => void): () => void {
-    this.listeners.add(fn);
+    this.listeners.set(fn, -Infinity);
     return () => this.listeners.delete(fn);
   }
 
@@ -95,10 +129,12 @@ export class HistoryFeed {
   }
 
   private emit(): void {
-    for (const fn of this.listeners) fn();
+    for (const fn of [...this.listeners.keys()]) fn();
   }
 
   stop(): void {
+    this.stopped = true;
+    this.hass.connection.removeEventListener?.("ready", this.onReconnect);
     this.unsub?.then((u) => u()).catch(() => undefined);
     this.listeners.clear();
   }
