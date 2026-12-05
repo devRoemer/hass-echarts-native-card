@@ -400,7 +400,7 @@ export class HassEChartsNativeCard extends LitElement {
       } else if (r.kind === "number") options.push(liveNumber(ctx, r));
       else if (r.kind === "text") (r.path[0] === "series" ? series : options).push(liveText(ctx, r));
       // Names: series names and pie labels default to them.
-      if (r.kind === "series" || r.kind === "scalar") for (const e of r.ref.entities) options.push(entityName(hass, e), hass.states[e] === undefined);
+      if (r.kind === "series" || r.kind === "scalar" || r.kind === "x") for (const e of r.ref.entities) options.push(entityName(hass, e), hass.states[e] === undefined);
     }
     return { options: JSON.stringify(options), series: JSON.stringify(series) };
   }
@@ -742,6 +742,6 @@ export function keepLegendSelection(chart: any, options: Record<string, any>): v
 
 export { isTimeSeries };
 
-/** References backed by a data source: time series, and values reduced from the span or computed by `map`. */
+/** References backed by a data source: time series and their x values, and values reduced from the span or computed by `map`. */
 const hasSource = (r: FoundRef): boolean =>
-  r.kind === "series" || (r.kind === "scalar" && (r.ref.reduce !== "last" || r.ref.source === "state" || r.ref.source === "service"));
+  r.kind === "series" || r.kind === "x" || (r.kind === "scalar" && (r.ref.reduce !== "last" || r.ref.source === "state" || r.ref.source === "service"));

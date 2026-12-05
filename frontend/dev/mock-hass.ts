@@ -232,6 +232,22 @@ ENTITIES["sensor.grid_energy"] = {
     return round(0.45 * h - ((0.25 * 24) / (2 * Math.PI)) * Math.cos((2 * Math.PI * (t - 12 * H)) / D) - ((0.12 * 6) / (2 * Math.PI)) * Math.cos((2 * Math.PI * t) / (6 * H)) - ((0.06 * 37) / (2 * Math.PI)) * Math.cos((2 * Math.PI * t) / (37 * H)), 3);
   },
 };
+// A heat pump's own outdoor sensor with day-to-day weather on top, and its daily COP, which rises with the day's
+// average temperature (for the COP over outdoor temperature example: points that spread and correlate).
+const weatherOf = (day: number) => 4 + 3 * wave(day * D, 365 * D, -100 * D) + 5 * Math.sin(day * 2.3) * Math.cos(day * 0.7);
+ENTITIES["sensor.heat_pump_outdoor_temperature"] = {
+  ...ENTITIES["sensor.temp_outdoor"],
+  gen: (t) => round(weatherOf(Math.floor(t / D)) + 4 * wave(t, D, -9 * H), 1),
+  attrs: { ...ENTITIES["sensor.temp_outdoor"].attrs, friendly_name: "Heat pump outdoor temperature" },
+};
+ENTITIES["sensor.heat_pump_cop"] = {
+  gen: (t) => {
+    const day = Math.floor(t / D);
+    return round(3.2 + 0.1 * weatherOf(day) + 0.25 * Math.sin(day * 5.1), 2);
+  },
+  every: H,
+  attrs: { friendly_name: "Heat pump COP", unit_of_measurement: "", state_class: "measurement" },
+};
 const ALIASES: Record<string, string> = {
   "sensor.outdoor_temperature": "sensor.temp_outdoor",
   "sensor.grid_energy_today": "sensor.energy_grid_today",

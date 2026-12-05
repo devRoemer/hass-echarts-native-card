@@ -5,7 +5,8 @@ import { fillPath } from "./merge";
 import { combineValues } from "./pipeline/combine";
 import { pivotRows } from "./pipeline/pivot";
 import { parseState, toNumber } from "./pipeline/process";
-import { replaceRefs, seriesType, ITEM_TYPES, type FoundRef } from "./refs";
+import { isTimeSeries, replaceRefs, seriesType, ITEM_TYPES, type FoundRef } from "./refs";
+import { pairPoints } from "./pipeline/pair";
 import { makeBucketer, maxOf, minOf } from "./pipeline/group";
 import { parseCalendarDuration } from "./time";
 import { resolveCssVars } from "./theme";
@@ -151,7 +152,7 @@ export function reducePoints(points: SeriesPoint[], reduce: string, end: number)
  * else 0: then each point stands for a day, week or month, and its label belongs under it, without a time.
  */
 export function dayBucket(refs: FoundRef[]): number {
-  const series = refs.filter((r) => r.kind === "series" && !r.ref.pivot);
+  const series = refs.filter(isTimeSeries);
   const every = series[0]?.ref.group?.every;
   if (!every || series.some((r) => r.ref.group?.every !== every || r.ref.group?.func === "raw")) return 0;
   const d = parseCalendarDuration(every);
@@ -178,6 +179,7 @@ export function refAt(refs: FoundRef[], seriesIndex: number, dataIndex?: number)
 
 /** The value a reference stands for right now. */
 export function resolveRef(ctx: BuildContext, r: FoundRef): unknown {
+  if (r.kind === "series" && r.xRef) return pairPoints(ctx.seriesData.get(r) ?? [], ctx.seriesData.get(r.xRef) ?? []);
   if (r.kind === "series") return ctx.seriesData.get(r) ?? [];
   if (r.kind === "text") return liveText(ctx, r);
   const data = r.kind === "scalar" ? ctx.seriesData.get(r) : undefined;
@@ -293,7 +295,7 @@ export function seriesNames(hass: HomeAssistant, refs: FoundRef[]): Map<FoundRef
  */
 export function bucketLabels(ctx: Pick<BuildContext, "refs" | "range" | "timeZone">): { starts: number[]; middles: number[]; bucket: number } | undefined {
   const bucket = dayBucket(ctx.refs);
-  const every = ctx.refs.find((r) => r.kind === "series" && !r.ref.pivot)?.ref.group?.every;
+  const every = ctx.refs.find(isTimeSeries)?.ref.group?.every;
   if (!bucket || !every || !ctx.range) return undefined;
   const buckets = makeBucketer(every, ctx.timeZone);
   if (buckets.start(ctx.range.start) !== ctx.range.start) return undefined;
@@ -318,7 +320,7 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
   user.series = series;
   const list = series.filter(isObject);
   const bySeries = seriesRefs(ctx.refs);
-  const hasTimeSeries = ctx.refs.some((r) => r.kind === "series" && !r.ref.pivot);
+  const hasTimeSeries = ctx.refs.some(isTimeSeries);
   const cartesian = list.some((s) => CARTESIAN.includes(seriesType(s)) && (s.coordinateSystem ?? "cartesian2d") === "cartesian2d");
   const items = list.some((s) => ITEM_TYPES.includes(seriesType(s)));
   const locale = hass.locale?.language ?? hass.language ?? "en";
@@ -340,6 +342,14 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
     const itemRefs = ctx.refs.filter((x) => x.kind === "scalar" && x.seriesIndex === i);
     // Heatmap cells get their own (below): their value is [column, row, value].
     if ((!r && !itemRefs.length) || r?.ref.pivot) return;
+    // Points of x and y: the time they belong to, then both values with their units.
+    if (r?.xRef) {
+      fillPath(s, "tooltip.formatter", (p: { value?: unknown; marker?: unknown; seriesName?: unknown }) =>
+        pairTooltip(hass, r, p, locale, ctx.timeZone),
+      );
+      fillPath(s, "tooltip.padding", 0);
+      return;
+    }
     fillPath(s, "tooltip.valueFormatter", (value: unknown, dataIndex?: number) =>
       valueText(hass, r ?? itemRefs.find((x) => x.itemIndex === dataIndex) ?? itemRefs[0], value),
     );
@@ -360,6 +370,14 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
       fillPath(y, "splitLine.show", false);
     } else if (hasTimeSeries && x) {
       fillPath(x, "type", "time");
+    } else if (x) {
+      // Points of x and y: a value axis that fits the x values, labeled with their unit.
+      const xRef = ctx.refs.find((r) => r.kind === "x");
+      if (xRef) {
+        fillPath(x, "type", "value");
+        fillPath(x, "scale", true);
+        fillPath(x, "axisLabel.formatter", (v: number) => valueText(hass, xRef, v));
+      }
     }
     if (x?.type === "time" && hasTimeSeries) fillTimeAxis(ctx, x, locale);
     fillValueAxes(user, ctx.refs, hass);
@@ -444,6 +462,38 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
     if (data !== undefined) out.series[i].data = data;
   });
   return out;
+}
+
+/**
+ * The tooltip of a point of x and y, laid out like the axis tooltip: the time it belongs to (the date alone for
+ * points of a day or more) in the header strip, then the x value under its entity's name and the series value.
+ */
+export function pairTooltip(
+  hass: HomeAssistant,
+  r: FoundRef,
+  p: { value?: unknown; marker?: unknown; seriesName?: unknown },
+  locale: string,
+  timeZone: string,
+): string {
+  const v = Array.isArray(p.value) ? p.value : [];
+  const [x, y, t] = v as [number, number, number];
+  const every = r.ref.group?.func !== "raw" ? r.ref.group?.every : undefined;
+  const d = every ? parseCalendarDuration(every) : undefined;
+  const daily = !!d && (d.months > 0 || d.ms >= 86_400_000);
+  const title =
+    typeof t !== "number"
+      ? ""
+      : daily
+        ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone }).format(t)
+        : formatTooltipTime(locale, timeZone, t, uses12Hour(hass));
+  const row = (marker: string, name: unknown, text: unknown) =>
+    `<div style="display:flex;align-items:center;gap:2px;margin-top:4px">${marker}<span>${escapeHtml(name)}:</span>&nbsp;<b>${escapeHtml(text)}</b></div>`;
+  const xRef = r.xRef!;
+  const rows = [row("", friendlyName(hass, xRef), valueText(hass, xRef, x)), row(typeof p.marker === "string" ? p.marker : "", p.seriesName, valueText(hass, r, y))];
+  return (
+    `<div style="padding:5px 10px;font-size:12px;background:color-mix(in srgb, var(--primary-text-color) 8%, transparent);border-bottom:1px solid var(--divider-color)">${escapeHtml(title)}</div>` +
+    `<div style="padding:2px 10px 7px;font-size:12px">${rows.join("")}</div>`
+  );
 }
 
 /** Escapes text for the HTML of the card's own tooltip (entity names and units can contain anything). */

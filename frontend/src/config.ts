@@ -30,6 +30,7 @@ export const REF_KEYS = [
   "fill",
   "pivot",
   "reduce",
+  "x",
 ];
 
 export const SOURCES = ["auto", "history", "statistics", "state", "service"] as const;
@@ -240,6 +241,12 @@ export function validateRefFields(path: string, value: Record<string, any>, part
   }
   if (value.map !== undefined) out.map = evalString(`${path}.map`, value.map);
   if (value.pivot !== undefined) out.pivot = oneOf(`${path}.pivot`, value.pivot, PIVOTS);
+  // The x values of a series: a reference of its own, found and checked by findRefs (see refs.ts).
+  if (value.x !== undefined) {
+    if (partial) throw new ConfigError(`${path}.x`, "only applies to a series' data, not to defaults");
+    if (!isObject(value.x) || !(REF_KEY in value.x)) throw new ConfigError(`${path}.x`, "must be a reference like {ha_entity: sensor.outdoor_temperature}");
+    if (value.x.x !== undefined) throw new ConfigError(`${path}.x.x`, "an x reference has no x of its own");
+  }
   return out;
 }
 
