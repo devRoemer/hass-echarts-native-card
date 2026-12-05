@@ -158,21 +158,20 @@ describe("editor", () => {
 
   it("has the options every chart has: height and tap/hold actions, refresh as choices or a typed duration", async () => {
     const { el, events } = await editor({ type: "x", refresh: "30m", echarts: {} });
-    const form = el.shadowRoot.querySelector("ha-form");
-    expect(form.schema.map((f: any) => f.name)).toEqual(["span", "refresh", "time_zone", "height", "interactions"]);
-    const interactions = form.schema[4];
-    expect(interactions).toMatchObject({ type: "expandable", flatten: true });
-    expect(interactions.schema.map((f: any) => [f.name, f.selector])).toEqual([
-      ["tap_action", { ui_action: { default_action: "more-info" } }],
-      ["hold_action", { ui_action: { default_action: "more-info" } }],
-    ]);
-    const refresh = form.schema[1].selector.select;
+    const form = el.shadowRoot.querySelector("ha-form.options");
+    // The span in view, the rarely changed options under "More card options".
+    expect(form.schema.map((f: any) => f.name)).toEqual(["span", "more"]);
+    const more = form.schema[1];
+    expect(more).toMatchObject({ type: "expandable", flatten: true });
+    expect(more.schema.map((f: any) => f.name)).toEqual(["refresh", "time_zone", "height", "tap_action", "hold_action"]);
+    expect(more.schema.slice(3).map((f: any) => f.selector)).toEqual([{ ui_action: { default_action: "more-info" } }, { ui_action: { default_action: "more-info" } }]);
+    const refresh = more.schema[0].selector.select;
     expect(refresh.custom_value).toBe(true);
-    // The duration set in YAML is one of the choices, so the field shows it.
-    expect(refresh.options.map((o: any) => o.value)).toEqual(["live", "manual", "1m", "5m", "15m", "1h", "30m"]);
-    expect(refresh.options[0].label).toBe("Live (with every new value)");
-    expect(refresh.options[3].label).toBe("Every 5m");
-    expect(form.computeLabel({ name: "interactions" })).toBe("Interactions");
+    // The field shows its value as text: the value is the label. The duration set in YAML is one of the choices.
+    expect(refresh.options.map((o: any) => o.value)).toEqual(["Live", "When the dashboard opens", "Every 1m", "Every 5m", "Every 15m", "Every 1h", "Every 30m"]);
+    expect(refresh.options.every((o: any) => o.value === o.label)).toBe(true);
+    expect(el.formData.refresh).toBe("Every 30m");
+    expect(form.computeLabel({ name: "more" })).toBe("More card options");
     expect(form.computeHelper({ name: "height" })).toContain("sections view");
     expect(form.computeHelper({ name: "refresh" })).toContain("at least 1m");
 
@@ -185,15 +184,20 @@ describe("editor", () => {
     expect(events.at(-1)).toEqual({ type: "x", refresh: "30m", echarts: {} });
     // A plain number in YAML is milliseconds: the field shows it as a duration and writes back a valid value.
     const ms = await editor({ type: "x", refresh: 300000, echarts: {} });
-    expect(ms.el.formData.refresh).toBe("5m");
+    expect(ms.el.formData.refresh).toBe("Every 5m");
     ms.el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...ms.el.formData, height: 300 } } }));
     expect(ms.events.at(-1).refresh).toBe("5m");
     expect(ms.el._error).toBeUndefined();
     const odd = await editor({ type: "x", refresh: 90500, echarts: {} });
-    expect(odd.el.shadowRoot.querySelector("ha-form").schema[1].selector.select.options.at(-1)).toEqual({ value: "90500ms", label: "Every 90500ms" });
+    expect(odd.el.shadowRoot.querySelector("ha-form.options").schema[1].schema[0].selector.select.options.at(-1)).toEqual({ value: "Every 90500ms", label: "Every 90500ms" });
     // A number typed without a unit says what is missing.
     ms.el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...ms.el.formData, refresh: "5" } } }));
     expect(ms.el._error).toContain('add a unit, e.g. 5m or 5s');
+    // A picked label and a typed key both become the key.
+    el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, refresh: "When the dashboard opens" } } }));
+    expect(events.at(-1).refresh).toBe("manual");
+    el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, refresh: "manual" } } }));
+    expect(events.at(-1).refresh).toBe("manual");
     // A refresh below 1m is shown as an error, like the card would.
     el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, refresh: "10s" } } }));
     expect(el._error).toContain("at least 1m");
@@ -201,36 +205,38 @@ describe("editor", () => {
 
   it("offers spans to pick (last 24h, today, …) or a typed duration; keeps an aligned span it cannot show", async () => {
     const { el, events } = await editor({ type: "x", echarts: {} });
-    const field = () => el.shadowRoot.querySelector("ha-form").schema[0].selector.select;
+    const field = () => el.shadowRoot.querySelector("ha-form.options").schema[0].selector.select;
     expect(field().custom_value).toBe(true);
-    expect(field().options.map((o: any) => o.value)).toEqual(["1h", "6h", "24h", "7d", "30d", "start:day", "start:week", "start:month"]);
-    expect(field().options.map((o: any) => o.label).slice(2, 6)).toEqual(["Last 24h", "Last 7d", "Last 30d", "Today"]);
-    expect(el.formData.span).toBe("24h");
+    expect(field().options.map((o: any) => o.value)).toEqual(["Last 1h", "Last 6h", "Last 24h", "Last 7d", "Last 30d", "Today", "This week", "This month"]);
+    expect(el.formData.span).toBe("Last 24h");
     const pick = (span: string) => el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, span } } }));
-    pick("start:week");
+    pick("This week");
     expect(events.at(-1).span).toEqual({ start: "week" });
     el.setConfig(events.at(-1));
-    expect(el.formData.span).toBe("start:week");
+    expect(el.formData.span).toBe("This week");
+    pick("start:day");
+    expect(events.at(-1).span).toEqual({ start: "day" });
     // A typed duration is kept and listed; the default (24h) is left out of the YAML.
     pick("3mo");
     expect(events.at(-1).span).toBe("3mo");
     el.setConfig(events.at(-1));
     await el.updateComplete;
-    expect(field().options.at(-1)).toEqual({ value: "3mo", label: "Last 3mo" });
-    pick("24h");
+    expect(field().options.at(-1)).toEqual({ value: "Last 3mo", label: "Last 3mo" });
+    expect(el.formData.span).toBe("Last 3mo");
+    pick("Last 24h");
     expect(events.at(-1).span).toBeUndefined();
 
     // Yesterday and today (offset, duration) is YAML: the field says so and other changes keep it.
     const aligned = { start: "day", offset: "-1d", duration: "2d" };
     const yaml = await editor({ type: "x", span: aligned, echarts: {} });
-    expect(yaml.el.formData.span).toBe("yaml");
-    expect(yaml.el.shadowRoot.querySelector("ha-form").schema[0].selector.select.options.at(-1)).toEqual({ value: "yaml", label: "Set in YAML" });
+    expect(yaml.el.formData.span).toBe("Set in YAML");
+    expect(yaml.el.shadowRoot.querySelector("ha-form.options").schema[0].selector.select.options.at(-1)).toEqual({ value: "Set in YAML", label: "Set in YAML" });
     yaml.el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...yaml.el.formData, refresh: "manual" } } }));
     expect(yaml.events.at(-1).span).toEqual(aligned);
     expect(spanValue({ start: "year" })).toBe("start:year");
     // A plain number in YAML (milliseconds) shows as a duration and is written back valid.
     const ms = await editor({ type: "x", span: 86_400_000, echarts: {} });
-    expect(ms.el.formData.span).toBe("1d");
+    expect(ms.el.formData.span).toBe("Last 1d");
     ms.el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...ms.el.formData, refresh: "manual" } } }));
     expect(ms.events.at(-1).span).toBe("1d");
     expect(ms.el._error).toBeUndefined();
@@ -298,6 +304,7 @@ describe("editor", () => {
       {
         type: "grid",
         name: "",
+        column_min_width: "120px",
         schema: [
           { name: "name", selector: { text: {} } },
           { name: "color", selector: { color_rgb: {} } },
@@ -317,6 +324,39 @@ describe("editor", () => {
     expect(events.at(-1).echarts.series).toEqual([{ type: "line", data: { ha_entity: "sensor.c" } }]);
   });
 
+  it("shows each series as a collapsed panel that says what it shows; a new one opens", async () => {
+    const { el, events } = await editor({
+      type: "x",
+      echarts: { series: [{ type: "bar", name: "Mine", itemStyle: { color: "#ff0000" }, data: { ha_entity: "sensor.a" } }, { data: { ha_entity: "sensor.b" } }] },
+    });
+    el.hass = { states: { "sensor.b": { attributes: { friendly_name: "Power B" } } } };
+    await el.updateComplete;
+    const panels = () => [...el.shadowRoot.querySelectorAll("ha-expansion-panel.row")] as any[];
+    expect(panels().map((p) => [p.header, p.secondary, p.expanded])).toEqual([
+      ["Mine", "sensor.a · Bars", false],
+      ["Power B", "sensor.b · Line", false],
+    ]);
+    expect(panels()[0].querySelector(".dot").getAttribute("style")).toContain("#ff0000");
+    expect(panels()[1].querySelector(".dot")).toBeNull();
+    // A new series opens; removing one above moves the open state with its row.
+    el.addRow("sensor.c");
+    el.setConfig(events.at(-1));
+    await el.updateComplete;
+    expect(panels().map((p) => p.expanded)).toEqual([false, false, true]);
+    panels()[0].querySelector("ha-icon-button.remove").click();
+    el.setConfig(events.at(-1));
+    await el.updateComplete;
+    expect(panels().map((p) => [p.header, p.expanded])).toEqual([
+      ["Power B", false],
+      ["sensor.c", true],
+    ]);
+    // Closing is remembered.
+    panels()[1].dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: false } }));
+    el.requestUpdate();
+    await el.updateComplete;
+    expect(panels()[1].expanded).toBe(false);
+  });
+
   it("speaks the HA language: German texts, English for other languages", async () => {
     const { el } = await editor({ type: "x", echarts: { series: [{ type: "bar", data: { ha_entity: "sensor.a" } }, { data: [1] }] } });
     el.hass = { states: {}, locale: { language: "de" }, language: "de" };
@@ -329,12 +369,14 @@ describe("editor", () => {
     const form = root.querySelector(".row ha-form");
     expect(form.computeLabel({ name: "type" })).toBe("Darstellen als");
     expect(form.schema[1].schema[1].selector.select.options.map((o: any) => o.label)).toEqual(["Linie", "Fläche", "Balken", "Punkte"]);
-    const options = root.querySelector("ha-form");
+    const options = root.querySelector("ha-form.options");
     expect(options.computeLabel({ name: "span" })).toBe("Zeitraum (z. B. 24h, 7d)");
-    expect(options.schema[2].selector.select.options[0].label).toBe("Wie in meinem Profil");
+    expect(options.schema[1].schema[1].selector.select.options[0].label).toBe("Wie in meinem Profil");
+    expect(options.computeLabel({ name: "more" })).toBe("Weitere Kartenoptionen");
+    expect(el.formData).toMatchObject({ span: "Letzte 24h", refresh: "Live" });
     el.setConfig({ ...el._config, time_zone: "Europe/Berlin" });
     await el.updateComplete;
-    expect(root.querySelector("ha-form").schema[2].selector.select.options.at(-1)).toEqual({ value: "Europe/Berlin", label: "Europe/Berlin" });
+    expect(root.querySelector("ha-form.options").schema[1].schema[1].selector.select.options.at(-1)).toEqual({ value: "Europe/Berlin", label: "Europe/Berlin" });
     expect(localize({ locale: { language: "de-CH" } } as any, "series.type")).toBe("Darstellen als");
     expect(localize({ locale: { language: "fr" } } as any, "series.type")).toBe("Draw as");
     expect(localize(undefined, "series.no_ref", { n: 3 })).toBe("Series 3: no ha_entity – edit it in YAML below.");
@@ -385,7 +427,7 @@ describe("editor", () => {
     expect(funnel.el.shadowRoot.querySelector(".row ha-form").data).toMatchObject({ entity: "sensor.a", name: "Grid" });
   });
 
-  it("has a collapsed Data section per series with what every chart's references have", async () => {
+  it("shows source and grouping per series, the rarely needed data fields under More", async () => {
     const { el, events } = await editor({
       type: "x",
       echarts: {
@@ -396,16 +438,20 @@ describe("editor", () => {
       },
     });
     const forms = el.shadowRoot.querySelectorAll(".row ha-form");
-    const section = (form: any) => form.schema.find((f: any) => f.name === "data");
-    const names = (form: any) => section(form).schema.flatMap((f: any) => (f.type === "grid" ? f.schema : [f])).map((f: any) => f.name);
-    expect(section(forms[0])).toMatchObject({ type: "expandable", flatten: true });
+    // The data fields follow entity and the name/type/color line.
+    const fields = (form: any) => form.schema.slice(2);
+    const flat = (list: any[]): any[] => list.flatMap((f: any) => (f.type === "grid" ? flat(f.schema) : [f]));
+    const names = (form: any) => flat(fields(form)).map((f: any) => f.name);
+    const more = (form: any) => fields(form).find((f: any) => f.name === "more");
+    expect(more(forms[0])).toMatchObject({ type: "expandable", flatten: true });
     // Combine only for a list of entities; period and statistic only for statistics; the function once grouped.
-    expect(names(forms[0])).toEqual(["attribute", "combine", "source", "group_every", "offset", "fill"]);
-    expect(names(forms[1])).toEqual(["attribute", "source", "period", "stat", "group_every", "offset", "fill"]);
+    expect(names(forms[0])).toEqual(["combine", "source", "group_every", "more"]);
+    expect(names(forms[1])).toEqual(["source", "period", "stat", "group_every", "more"]);
+    expect(more(forms[1]).schema.map((f: any) => f.name)).toEqual(["attribute", "offset", "fill"]);
     expect(forms[1].data).toMatchObject({ source: "statistics", period: "day", stat: "max", fill: "last", offset: "-1d", group_every: "" });
-    expect(section(forms[0]).schema[0].selector).toEqual({ attribute: { entity_id: "sensor.a" } });
+    expect(more(forms[0]).schema[0].selector).toEqual({ attribute: { entity_id: "sensor.a" } });
     // Shapes (range, box …) and state/service sources stay YAML: no list entry for them, but shown when set there.
-    const sourceField = section(forms[0]).schema.find((f: any) => f.name === "source");
+    const sourceField = fields(forms[0]).find((f: any) => f.name === "source");
     expect(sourceField.selector.select.options.map((o: any) => o.value)).toEqual(["auto", "history", "statistics"]);
     // Grouping: an interval, then a value per interval.
     const data = forms[0].data;
@@ -415,7 +461,7 @@ describe("editor", () => {
     await el.updateComplete;
     const grouped = el.shadowRoot.querySelectorAll(".row ha-form")[0];
     expect(names(grouped)).toContain("group_func");
-    expect(section(grouped).schema.flatMap((f: any) => f.schema ?? []).find((f: any) => f.name === "group_func").selector.select.options.map((o: any) => o.value)).toEqual([
+    expect(flat(fields(grouped)).find((f: any) => f.name === "group_func").selector.select.options.map((o: any) => o.value)).toEqual([
       "avg", "min", "max", "sum", "first", "last", "median", "delta", "increase", "diff",
     ]);
     // Back to one entity: nothing to combine.
@@ -448,11 +494,10 @@ describe("editor", () => {
     el.hass = { states: {}, locale: { language: "de" }, language: "de" };
     await el.updateComplete;
     const form = el.shadowRoot.querySelector(".row ha-form");
-    expect(form.computeLabel({ name: "data" })).toBe("Daten");
+    expect(form.computeLabel({ name: "more" })).toBe("Mehr");
     expect(form.computeLabel({ name: "group_every" })).toBe("Gruppieren");
     expect(form.computeHelper({ name: "offset" })).toContain("gestern");
-    const section = form.schema.find((f: any) => f.name === "data");
-    const stat = section.schema.find((f: any) => f.type === "grid").schema[1];
+    const stat = form.schema.slice(2).find((f: any) => f.type === "grid").schema[1];
     expect(stat.selector.select.options.map((o: any) => o.label)).toEqual(["Automatisch", "Mittelwert", "Minimum", "Maximum", "Summe", "Zustand (Zählerstand)", "Änderung"]);
   });
 

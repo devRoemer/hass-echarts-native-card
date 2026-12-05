@@ -56,13 +56,13 @@ function chartSchema(withTitle: boolean) {
 const MDI_DELETE = "M19,4H15.5L14.5,3H9.5L8.5,4H5V6H19M6,19A2,2 0 0,0 8,21H16A2,2 0 0,0 18,19V7H6V19Z";
 const MDI_CLOSE = "M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z";
 
-/** A row of the list: the entity, then name, how to draw it (time series only) and color. */
-function seriesSchema(items: boolean, multiple: boolean, typeOptions: { value: string; label: string }[] = [], data?: Record<string, unknown>) {
+/** A row of the list: the entity, then name, how to draw it (time series only) and color in one line, then its data. */
+function seriesSchema(items: boolean, multiple: boolean, typeOptions: { value: string; label: string }[] = [], data: Record<string, unknown>[] = []) {
   const entity = { name: "entity", required: true, selector: { entity: multiple ? { multiple: true } : {} } };
   const name = { name: "name", selector: { text: {} } };
   const color = { name: "color", selector: { color_rgb: {} } };
   const type = { name: "type", selector: { select: { mode: "dropdown", options: typeOptions } } };
-  return [entity, { type: "grid", name: "", schema: items ? [name, color] : [name, type, color] }, ...(data ? [data] : [])];
+  return [entity, { type: "grid", name: "", column_min_width: "120px", schema: items ? [name, color] : [name, type, color] }, ...data];
 }
 
 const SERIES_LABELS: Record<string, TextKey> = {
@@ -70,7 +70,7 @@ const SERIES_LABELS: Record<string, TextKey> = {
   name: "series.name",
   type: "series.type",
   color: "series.color",
-  data: "data.title",
+  more: "data.more",
   attribute: "data.attribute",
   combine: "data.combine",
   source: "data.source",
@@ -156,12 +156,16 @@ function choices(values: string[], current: unknown, label: (v: string) => strin
 
 const text = (hass: HomeAssistant, key: string, fallback: string) => (hasText(key) ? localize(hass, key) : fallback);
 
-/** The collapsed "Data" section of a row; fields only where they apply (combine for lists, period for statistics…). */
-function dataSchema(hass: HomeAssistant, values: Record<string, unknown>, entity: string | undefined) {
+/**
+ * The data fields of a row, only where they apply (combine for lists, period for statistics…): source and grouping
+ * shown, the rarely needed ones (attribute, shift in time, unavailable values) under "More".
+ */
+function dataSchema(hass: HomeAssistant, values: Record<string, unknown>, entity: string | undefined): Record<string, unknown>[] {
   const select = (values_: string[], current: unknown, label: (v: string) => string, custom = false) => ({
     select: { mode: "dropdown", ...(custom ? { custom_value: true } : {}), options: choices(values_, current, label) },
   });
-  const fields: Record<string, unknown>[] = [{ name: "attribute", selector: entity ? { attribute: { entity_id: entity } } : { text: {} } }];
+  const fields: Record<string, unknown>[] = [];
+  const more: Record<string, unknown>[] = [{ name: "attribute", selector: entity ? { attribute: { entity_id: entity } } : { text: {} } }];
   if ("combine" in values) {
     fields.push({ name: "combine", selector: select([...COMBINERS], values.combine, (v) => text(hass, `combine.${v}`, v)) });
   }
@@ -184,13 +188,13 @@ function dataSchema(hass: HomeAssistant, values: Record<string, unknown>, entity
       group.push({ name: "group_func", selector: select(GROUP_FUNC_CHOICES, values.group_func, (v) => text(hass, `func.${v}`, v)) });
     }
     fields.push({ type: "grid", name: "", schema: group });
-    fields.push({
+    more.push({
       name: "offset",
       selector: select(OFFSET_CHOICES, values.offset, (v) => (v ? text(hass, `offset.${v}`, v) : localize(hass, "offset.none")), true),
     });
   }
-  fields.push({ name: "fill", selector: select(FILL_CHOICES, values.fill, (v) => text(hass, `fill.${v}`, v)) });
-  return { name: "data", type: "expandable", flatten: true, schema: fields };
+  more.push({ name: "fill", selector: select(FILL_CHOICES, values.fill, (v) => text(hass, `fill.${v}`, v)) });
+  return [...fields, { name: "more", type: "expandable", flatten: true, schema: more }];
 }
 
 /** A CSS color name or rgb() → "#rrggbb" via a canvas (which ignores var() and other things it cannot paint). */
@@ -238,8 +242,23 @@ export function spanValue(span: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * A choice of a field that takes typed values too. HA's combobox shows the value itself as the text, so the form
+ * value is the label ("Today", "Live", "Last 24h"), and `key` what goes into the config.
+ */
+export interface Choice {
+  key: string;
+  label: string;
+}
+
+const asOptions = (choices: Choice[]) => choices.map(({ label }) => ({ value: label, label }));
+/** The form value for a config value: its label, or the value itself when it is none of the choices. */
+export const labelOf = (choices: Choice[], key: string | undefined) => (key === undefined ? undefined : choices.find((c) => c.key === key)?.label ?? key);
+/** The config value for a form value: a picked label, or what was typed (a duration, or a key like "live"). */
+export const keyOf = (choices: Choice[], value: unknown) => (typeof value === "string" ? choices.find((c) => c.label === value)?.key ?? value : value);
+
 /** The choices of the span field; the current value gets its own entry when it is none of them. */
-function spanOptions(hass: HomeAssistant, current: string | undefined) {
+function spanChoices(hass: HomeAssistant, current: string | undefined): Choice[] {
   const label = (value: string) => {
     if (value === SPAN_YAML) return localize(hass, "span.yaml");
     if (value.startsWith("start:")) {
@@ -250,7 +269,7 @@ function spanOptions(hass: HomeAssistant, current: string | undefined) {
   };
   const values = [...SPAN_CHOICES];
   if (current !== undefined && !values.includes(current)) values.push(current);
-  return values.map((value) => ({ value, label: label(value) }));
+  return values.map((key) => ({ key, label: label(key) }));
 }
 
 /**
@@ -263,17 +282,17 @@ export function refreshValue(refresh: unknown): string {
 }
 
 /** The choices of the refresh field; a duration set in YAML gets its own entry. */
-function refreshOptions(hass: HomeAssistant, current: string) {
+function refreshChoices(hass: HomeAssistant, current: string): Choice[] {
   const label = (value: string) =>
     value === "live" ? localize(hass, "refresh.live") : value === "manual" ? localize(hass, "refresh.manual") : localize(hass, "refresh.every", { d: value });
   const values = [...REFRESH_CHOICES];
   if (!values.includes(current)) values.push(current);
-  return values.map((value) => ({ value, label: label(value) }));
+  return values.map((key) => ({ key, label: label(key) }));
 }
 
 /**
- * Card options every chart has; a time zone set in YAML (an IANA name) gets its own entry, so the field never shows
- * a raw value. Tap and hold like HA's own cards, under "Interactions".
+ * Card options every chart has: the span, the rest (rarely changed) under "More card options". A time zone set in YAML
+ * (an IANA name) gets its own entry, so the field never shows a raw value. Tap and hold like HA's own cards.
  */
 function optionsSchema(hass: HomeAssistant, config: Record<string, any>) {
   const timeZone = config.time_zone;
@@ -281,15 +300,15 @@ function optionsSchema(hass: HomeAssistant, config: Record<string, any>) {
   const options: { value: string; label: string }[] = [...zones];
   if (timeZone && !["auto", "local", "server"].includes(timeZone)) options.push({ value: timeZone, label: timeZone });
   return [
-    { name: "span", selector: { select: { mode: "dropdown", custom_value: true, options: spanOptions(hass, spanValue(config.span)) } } },
-    { name: "refresh", selector: { select: { mode: "dropdown", custom_value: true, options: refreshOptions(hass, refreshValue(config.refresh)) } } },
-    { name: "time_zone", selector: { select: { mode: "dropdown", options } } },
-    { name: "height", selector: { number: { min: 50, step: 10, mode: "box", unit_of_measurement: "px" } } },
+    { name: "span", selector: { select: { mode: "dropdown", custom_value: true, options: asOptions(spanChoices(hass, spanValue(config.span))) } } },
     {
-      name: "interactions",
+      name: "more",
       type: "expandable",
       flatten: true,
       schema: [
+        { name: "refresh", selector: { select: { mode: "dropdown", custom_value: true, options: asOptions(refreshChoices(hass, refreshValue(config.refresh))) } } },
+        { name: "time_zone", selector: { select: { mode: "dropdown", options } } },
+        { name: "height", selector: { number: { min: 50, step: 10, mode: "box", unit_of_measurement: "px" } } },
         { name: "tap_action", selector: { ui_action: { default_action: "more-info" } } },
         { name: "hold_action", selector: { ui_action: { default_action: "more-info" } } },
       ],
@@ -302,7 +321,7 @@ const LABELS: Record<string, TextKey> = {
   refresh: "option.refresh",
   time_zone: "option.time_zone",
   height: "option.height",
-  interactions: "option.interactions",
+  more: "option.more",
   tap_action: "option.tap_action",
   hold_action: "option.hold_action",
 };
@@ -319,6 +338,8 @@ export class HassEChartsNativeCardEditor extends LitElement {
   declare _config: Record<string, any>;
   declare _error?: string;
 
+  /** Indexes of the rows that are open; a new row opens, so its fields can be filled in. */
+  private open = new Set<number>();
   /** ha-yaml-editor takes its value once; re-feeding it on every change would reset the cursor. */
   private initialOptions?: Record<string, any>;
   /** The echarts block the editor last sent or showed: a config coming back with another one was changed elsewhere. */
@@ -392,11 +413,19 @@ export class HassEChartsNativeCardEditor extends LitElement {
     this.knownOptions = known;
   }
 
+  private get spanChoices(): Choice[] {
+    return spanChoices(this.hass, spanValue(this._config.span));
+  }
+
+  private get refreshChoices(): Choice[] {
+    return refreshChoices(this.hass, refreshValue(this._config.refresh));
+  }
+
   private get formData(): Record<string, unknown> {
     const c = this._config;
     return {
-      span: spanValue(c.span),
-      refresh: refreshValue(c.refresh),
+      span: labelOf(this.spanChoices, spanValue(c.span)),
+      refresh: labelOf(this.refreshChoices, refreshValue(c.refresh)),
       time_zone: c.time_zone ?? "auto",
       height: c.height,
       tap_action: c.tap_action,
@@ -410,14 +439,6 @@ export class HassEChartsNativeCardEditor extends LitElement {
     const chart = chartSchema(this.titleText !== undefined);
     return html`
       <ha-form
-        .hass=${this.hass}
-        .data=${this.formData}
-        .schema=${optionsSchema(this.hass, this._config)}
-        .computeLabel=${(s: { name: string }) => (LABELS[s.name] ? localize(this.hass, LABELS[s.name]) : s.name)}
-        .computeHelper=${(s: { name: string }) => (HELPERS[s.name] ? localize(this.hass, HELPERS[s.name]) : undefined)}
-        @value-changed=${this.formChanged}
-      ></ha-form>
-      <ha-form
         class="chart"
         ?hidden=${!chart.length}
         .hass=${this.hass}
@@ -425,6 +446,15 @@ export class HassEChartsNativeCardEditor extends LitElement {
         .schema=${chart}
         .computeLabel=${() => localize(this.hass, "editor.title")}
         @value-changed=${this.chartChanged}
+      ></ha-form>
+      <ha-form
+        class="options"
+        .hass=${this.hass}
+        .data=${this.formData}
+        .schema=${optionsSchema(this.hass, this._config)}
+        .computeLabel=${(s: { name: string }) => (LABELS[s.name] ? localize(this.hass, LABELS[s.name]) : s.name)}
+        .computeHelper=${(s: { name: string }) => (HELPERS[s.name] ? localize(this.hass, HELPERS[s.name]) : undefined)}
+        @value-changed=${this.formChanged}
       ></ha-form>
       <div class="series">
         <p class="label">${localize(this.hass, "series.title")}</p>
@@ -457,25 +487,56 @@ export class HassEChartsNativeCardEditor extends LitElement {
     const name = typeof row.entry.name === "string" ? row.entry.name : "";
     const values = dataValues(row.ref, !this.items);
     const data = { entity: row.ref.ha_entity, name, ...(this.items ? {} : { type: kind }), ...(color ? { color } : {}), ...values };
-    const first = Array.isArray(row.ref.ha_entity) ? row.ref.ha_entity[0] : row.ref.ha_entity;
-    return html`<div class="row">
-      <ha-form
-        .hass=${this.hass}
-        .data=${data}
-        .schema=${seriesSchema(this.items, multiple, kindOptions(this.hass, SERIES_KINDS, kind), dataSchema(this.hass, values, first))}
-        .computeLabel=${(s: { name: string }) => (SERIES_LABELS[s.name] ? localize(this.hass, SERIES_LABELS[s.name]) : s.name)}
-        .computeHelper=${(s: { name: string }) => (s.name === "color" ? otherColor : DATA_HELPERS[s.name] ? localize(this.hass, DATA_HELPERS[s.name]) : undefined)}
-        @value-changed=${(ev: CustomEvent) => this.seriesChanged(row, ev)}
-      ></ha-form>
-      ${color
-        ? html`<ha-icon-button class="reset-color" .label=${localize(this.hass, "series.color_reset")} .path=${MDI_CLOSE} @click=${() => this.resetColor(row)}></ha-icon-button>`
-        : nothing}
-      ${this.removeButton(row.index)}
-    </div>`;
+    const entities: string[] = Array.isArray(row.ref.ha_entity) ? row.ref.ha_entity : [row.ref.ha_entity];
+    const first = entities[0];
+    // Collapsed, the row says what it shows: its name (or the entity's), the entities and how it is drawn.
+    const friendly = this.hass.states?.[first]?.attributes?.friendly_name;
+    const header = name || (typeof friendly === "string" && entities.length === 1 ? friendly : entities.join(", "));
+    const secondary = [header === entities.join(", ") ? "" : entities.join(", "), this.items ? "" : typeName(this.hass, kind)].filter(Boolean).join(" · ");
+    return html`<ha-expansion-panel
+      class="row"
+      outlined
+      .expanded=${this.open.has(row.index)}
+      .header=${header}
+      .secondary=${secondary}
+      @expanded-changed=${(ev: CustomEvent) => this.toggled(row.index, ev)}
+    >
+      ${color ? html`<span slot="leading-icon" class="dot" style="background: ${rgbToHex(color)}"></span>` : nothing}
+      <div slot="icons">${this.removeButton(row.index)}</div>
+      <div class="body">
+        <ha-form
+          .hass=${this.hass}
+          .data=${data}
+          .schema=${seriesSchema(this.items, multiple, kindOptions(this.hass, SERIES_KINDS, kind), dataSchema(this.hass, values, first))}
+          .computeLabel=${(s: { name: string }) => (SERIES_LABELS[s.name] ? localize(this.hass, SERIES_LABELS[s.name]) : s.name)}
+          .computeHelper=${(s: { name: string }) => (s.name === "color" ? otherColor : DATA_HELPERS[s.name] ? localize(this.hass, DATA_HELPERS[s.name]) : undefined)}
+          @value-changed=${(ev: CustomEvent) => this.seriesChanged(row, ev)}
+        ></ha-form>
+        ${color
+          ? html`<ha-icon-button class="reset-color" .label=${localize(this.hass, "series.color_reset")} .path=${MDI_CLOSE} @click=${() => this.resetColor(row)}></ha-icon-button>`
+          : nothing}
+      </div>
+    </ha-expansion-panel>`;
+  }
+
+  /** Remembers which rows are open, so they stay open while their fields change the config. */
+  private toggled(index: number, ev: CustomEvent): void {
+    ev.stopPropagation();
+    if (ev.detail?.expanded) this.open.add(index);
+    else this.open.delete(index);
   }
 
   private removeButton(index: number) {
-    return html`<ha-icon-button class="remove" .label=${localize(this.hass, "series.remove")} .path=${MDI_DELETE} @click=${() => this.removeRow(index)}></ha-icon-button>`;
+    // In the header of a row: removing must not also open or close it.
+    return html`<ha-icon-button
+      class="remove"
+      .label=${localize(this.hass, "series.remove")}
+      .path=${MDI_DELETE}
+      @click=${(ev: Event) => {
+        ev.stopPropagation();
+        this.removeRow(index);
+      }}
+    ></ha-icon-button>`;
   }
 
   /** Writes the picker values into the series (or the item): the entity into its data reference (other keys stay). */
@@ -541,9 +602,12 @@ export class HassEChartsNativeCardEditor extends LitElement {
   private addRow(entity: string): void {
     const ref = { ha_entity: entity };
     if (this.items) {
-      this.setRows([...(Array.isArray(this.series[0].data) ? this.series[0].data : []), ref]);
+      const data = Array.isArray(this.series[0].data) ? this.series[0].data : [];
+      this.open.add(data.length);
+      this.setRows([...data, ref]);
       return;
     }
+    this.open.add(this.series.length);
     // Drawn like the others when they are all drawn the same way.
     const kind = this.commonKind;
     this.setRows([...this.series, withKind({ data: ref }, kind)]);
@@ -552,6 +616,8 @@ export class HassEChartsNativeCardEditor extends LitElement {
   private removeRow(index: number): void {
     const rows = this.items ? [...this.series[0].data] : [...this.series];
     rows.splice(index, 1);
+    // The rows below move up, and so does their open state.
+    this.open = new Set([...this.open].filter((i) => i !== index).map((i) => (i > index ? i - 1 : i)));
     this.setRows(rows);
   }
 
@@ -569,7 +635,9 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   private formChanged(ev: CustomEvent): void {
     ev.stopPropagation();
-    const value = ev.detail.value as Record<string, unknown>;
+    const value = { ...(ev.detail.value as Record<string, unknown>) };
+    value.span = keyOf(this.spanChoices, value.span);
+    value.refresh = keyOf(this.refreshChoices, value.refresh);
     const next = { ...this._config };
     for (const key of FORM_KEYS) {
       const v = value[key];
@@ -615,7 +683,6 @@ export class HassEChartsNativeCardEditor extends LitElement {
     }
     .chart {
       display: block;
-      margin-top: 16px;
     }
     .label {
       margin: 16px 0 4px;
@@ -624,15 +691,34 @@ export class HassEChartsNativeCardEditor extends LitElement {
     .error {
       color: var(--error-color, #db4437);
     }
+    .options {
+      display: block;
+      margin-top: 16px;
+    }
     .row {
       display: flex;
       align-items: flex-start;
       gap: 4px;
       margin-bottom: 8px;
     }
-    .row ha-form,
+    ha-expansion-panel.row {
+      display: block;
+    }
+    .body {
+      display: flex;
+      align-items: flex-start;
+      gap: 4px;
+      padding-top: 8px;
+    }
+    .body ha-form,
     .row .note {
       flex: 1;
+    }
+    .dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      margin-inline-end: 8px;
     }
     .note {
       padding: 12px 0;
