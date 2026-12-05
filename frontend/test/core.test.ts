@@ -8,6 +8,7 @@ import { pivotRows } from "../src/pipeline/pivot";
 import { toSamples } from "../src/data";
 import { reducePoints } from "../src/options";
 import { lttb } from "../src/pipeline/lttb";
+import { pairPoints } from "../src/pipeline/pair";
 import { parseState, processSeries as processAny, toNumber, type ProcessOptions } from "../src/pipeline/process";
 import { checkShapes, findRefs, replaceRefs } from "../src/refs";
 import { addDuration, effectiveTimeZone, parseCalendarDuration, parseDuration, resolveSpan, startOf } from "../src/time";
@@ -137,6 +138,65 @@ describe("findRefs", () => {
     const out = replaceRefs(options, refs, () => 42);
     expect(out.series[0].data).toEqual([42]);
     expect(options.series[0].data[0]).toEqual({ ha_entity: "sensor.b" });
+  });
+});
+
+describe("x values (data.x)", () => {
+  const xy = (series: Record<string, any> = {}, x: Record<string, any> = {}) => ({
+    series: [{ type: "scatter", ...series, data: { ha_entity: "sensor.cop", ...(series.data ?? {}), x: { ha_entity: "sensor.outdoor", ...x } } }],
+  });
+
+  it("finds the x reference next to its series, linked to it and completed with the defaults", () => {
+    const refs = findRefs(xy(), { source: "statistics", group: { every: "1d", func: "avg" } });
+    expect(refs.map((r) => [r.kind, r.path.join(".")])).toEqual([
+      ["series", "series.0.data"],
+      ["x", "series.0.data.x"],
+    ]);
+    expect(refs[0].xRef).toBe(refs[1]);
+    expect(refs[1].seriesIndex).toBe(0);
+    expect(refs[1].ref).toMatchObject({ ha_entity: "sensor.outdoor", source: "statistics", group: { every: "1d", func: "avg" } });
+    // The series' own keys do not leak into its x reference.
+    expect(refs[0].ref).not.toHaveProperty("x");
+  });
+
+  it("leaves the x reference out of the replaced copy", () => {
+    const echarts = xy();
+    const refs = findRefs(echarts, {});
+    const out = replaceRefs(echarts, refs, (r) => (r.kind === "series" ? [[1, 2, 3]] : "x!"));
+    expect(out.series[0].data).toEqual([[1, 2, 3]]);
+  });
+
+  it("rejects x where it cannot pair, with the path", () => {
+    expect(() => findRefs({ title: { text: { ha_entity: "sensor.t", x: { ha_entity: "sensor.o" } } } }, {})).toThrow(/echarts\.title\.text\.x: only applies to echarts\.series\[\]\.data/);
+    expect(() => findRefs({ series: [{ type: "pie", data: [{ ha_entity: "sensor.t", x: { ha_entity: "sensor.o" } }] }] }, {})).toThrow(/series\[0\]\.data\[0\]\.x: only applies/);
+    expect(() => findRefs({ series: [{ data: { ha_entity: "sensor.t", x: "sensor.o" } }] }, {})).toThrow(/data\.x: must be a reference/);
+    expect(() => findRefs(xy({}, { x: { ha_entity: "sensor.z" } }), {})).toThrow(/data\.x\.x: an x reference has no x/);
+    expect(() => validateConfig({ type: "t", defaults: { x: { ha_entity: "sensor.o" } }, echarts: {} })).toThrow(/defaults\.x: only applies to a series' data/);
+    // The x reference is checked like any other.
+    expect(() => findRefs(xy({}, { group: { every: "1d", func: "nope" } }), {})).toThrow(/data\.x\.group\.func/);
+  });
+
+  it("needs a series type that draws points, and no time series or shapes in the same chart", () => {
+    const check = (echarts: Record<string, any>) => checkShapes(echarts, findRefs(echarts, {}));
+    expect(() => check(xy())).not.toThrow();
+    expect(() => check(xy({ type: "line" }))).not.toThrow();
+    expect(() => check(xy({ type: "bar" }))).toThrow(/data\.x: needs series type scatter, effectScatter, line/);
+    expect(() => check(xy({ type: "scatter", data: { group: { every: "1d", func: "range" } } }))).toThrow(/range makes a shape/);
+    expect(() => check(xy({}, { group: { every: "1d", func: "box" } }))).toThrow(/box makes a shape/);
+    const mixed = { series: [...xy().series, { data: { ha_entity: "sensor.t" } }] };
+    expect(() => check(mixed)).toThrow(/cannot also show time series/);
+    const two = { series: [...xy().series, ...xy().series] };
+    expect(() => check(two)).not.toThrow();
+  });
+
+  it("pairs each point with the x value in effect at its time", () => {
+    // Same buckets: each pairs with its own.
+    expect(pairPoints([[10, 3.1], [20, 2.8]], [[10, 5], [20, -2]])).toEqual([[5, 3.1, 10], [-2, 2.8, 20]]);
+    // Own timestamps: the last x at or before the point; none yet, or a gap on either side: left out.
+    expect(pairPoints([[5, 1], [15, 2], [25, null], [35, 4]], [[10, 7], [30, null]])).toEqual([[7, 2, 15]]);
+    // Shaped points have no single value.
+    expect(pairPoints([{ x: 10, y: [1, 2] }], [[10, 5]])).toEqual([]);
+    expect(pairPoints([], [[10, 5]])).toEqual([]);
   });
 });
 

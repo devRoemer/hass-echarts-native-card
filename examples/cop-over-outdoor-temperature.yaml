@@ -1,0 +1,21 @@
+# The daily heat pump efficiency (COP) over the daily outdoor temperature for the last 60 days: one point per day.
+type: custom:hass-echarts-native-card
+span:
+  start: day
+  offset: -59d
+  duration: 60d
+echarts:
+  series:
+    - name: COP
+      type: scatter
+      symbolSize: 8
+      data:
+        ha_entity: sensor.heat_pump_cop
+        group:
+          every: 1d
+          func: avg
+        x:
+          ha_entity: sensor.heat_pump_outdoor_temperature
+          group:
+            every: 1d
+            func: avg

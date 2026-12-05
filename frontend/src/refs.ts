@@ -2,7 +2,8 @@
 
 import { checkRef, completeRef, ConfigError, REF_KEY, validateRefFields, type DataRef } from "./config";
 
-export type RefKind = "series" | "scalar" | "number" | "text";
+/** x: the x values of a series (`data.x`), paired with its values into [x, y] points. */
+export type RefKind = "series" | "scalar" | "number" | "text" | "x";
 
 export interface FoundRef {
   /** Path inside `echarts`, e.g. ["series", 0, "data"]. */
@@ -13,6 +14,8 @@ export interface FoundRef {
   seriesIndex?: number;
   /** Index in series[].data for kind scalar (a pie slice, a gauge needle, a bar of a category axis). */
   itemIndex?: number;
+  /** A series with x values of its own (`data.x`): its points are [x, y], not [time, y]. */
+  xRef?: FoundRef;
 }
 
 export const isRef = (v: unknown): v is Record<string, any> =>
@@ -66,7 +69,14 @@ export function findRefs(echarts: Record<string, any>, defaults: Partial<DataRef
       } else {
         kind = TEXT_KEYS.includes(String(last)) ? "text" : "number";
       }
-      found.push({ path, kind, ref: refFor(path, value, kind, defaults), seriesIndex, itemIndex });
+      const own: FoundRef = { path, kind, ref: refFor(path, value, kind, defaults), seriesIndex, itemIndex };
+      found.push(own);
+      if (value.x !== undefined) {
+        if (kind !== "series") throw new ConfigError(`${formatPath(path)}.x`, "only applies to echarts.series[].data");
+        const xPath = [...path, "x"];
+        own.xRef = { path: xPath, kind: "x", ref: refFor(xPath, value.x, "x", defaults), seriesIndex };
+        found.push(own.xRef);
+      }
       return;
     }
     for (const [key, child] of Object.entries(value)) walk(child, [...path, key]);
@@ -76,8 +86,11 @@ export function findRefs(echarts: Record<string, any>, defaults: Partial<DataRef
   return found;
 }
 
-/** A time series on the x-axis (not a heatmap pivot, whose columns are categories). */
-export const isTimeSeries = (r: FoundRef): boolean => r.kind === "series" && !r.ref.pivot;
+/** A time series on the x-axis (not a heatmap pivot, whose columns are categories, nor a series with x values). */
+export const isTimeSeries = (r: FoundRef): boolean => r.kind === "series" && !r.ref.pivot && !r.xRef;
+
+/** Series types that draw [x, y] points of a series with x values. */
+const PAIR_TYPES = ["scatter", "effectScatter", "line"];
 
 /** Series types whose data points are not [t, y], and the group func that produces their shape. */
 const SHAPE_FOR_TYPE: Record<string, string> = { custom: "range", candlestick: "ohlc", boxplot: "box" };
@@ -90,12 +103,26 @@ export const seriesType = (s: unknown): string => (s && typeof s === "object" &&
 
 /** Checks that each time series has the data shape its series type needs (range/ohlc/box groups, heatmap pivot). */
 export function checkShapes(echarts: Record<string, any>, refs: FoundRef[]): void {
+  // Points of x and y need a value axis, time series a time axis: one chart cannot have both.
+  const paired = refs.find((r) => r.xRef);
+  if (paired && refs.some(isTimeSeries)) {
+    throw new ConfigError(`${formatPath(paired.path)}.x`, "a chart with x values cannot also show time series; give every series an x, or none");
+  }
   for (const r of refs) {
     if (r.kind !== "series") continue;
     const type = seriesType(echarts.series?.[r.seriesIndex!]);
     const func = r.ref.group?.func;
     const shape = SHAPE_FOR_TYPE[type];
     const path = formatPath(r.path);
+    if (r.xRef) {
+      if (!PAIR_TYPES.includes(type)) throw new ConfigError(`${path}.x`, `needs series type ${PAIR_TYPES.join(", ")} (points of x and y)`);
+      if (r.ref.pivot) throw new ConfigError(`${path}.pivot`, "does not go with x (a heatmap has its own axes)");
+      for (const g of [r.ref.group?.func, r.xRef.ref.group?.func]) {
+        if (g && TYPES_FOR_SHAPE[g]) throw new ConfigError(`${path}.group.func`, `${g} makes a shape, not one value per point`);
+      }
+      if (r.xRef.ref.pivot) throw new ConfigError(`${path}.x.pivot`, "does not go with x");
+      continue;
+    }
     if (type === "heatmap") {
       if (!r.ref.pivot) throw new ConfigError(path, "heatmaps need pivot: day or week (one row per day or week)");
     } else if (r.ref.pivot) {
@@ -113,7 +140,8 @@ export function checkShapes(echarts: Record<string, any>, refs: FoundRef[]): voi
 /** Returns a deep copy of `echarts` with each reference replaced by `replace(found)`. */
 export function replaceRefs(echarts: Record<string, any>, refs: FoundRef[], replace: (r: FoundRef) => unknown): Record<string, any> {
   const copy = deepCopy(echarts);
-  for (const r of refs) {
+  // x values go into the points of their series (see resolveRef), not in place.
+  for (const r of refs.filter((x) => x.kind !== "x")) {
     let target: any = copy;
     for (const p of r.path.slice(0, -1)) target = target[p];
     target[r.path[r.path.length - 1]] = replace(r);

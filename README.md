@@ -481,6 +481,35 @@ Combine a band with a line by putting both series in the chart, e.g. `type: cust
 `type: line` with `func: avg` (see the [min/max band example](examples/min-max-band.yaml)). A `custom` series with its
 own `renderItem` is drawn by your function instead.
 
+### One sensor against another
+
+`x` gives a series x values of its own: instead of a line over time, each value becomes a point over another sensor,
+e.g. the daily efficiency of a heat pump over the daily outdoor temperature. Each value is paired with the x value at
+its time, so group both the same way (`group.every`). `x` is a data reference with the same options.
+
+```yaml
+span:
+  start: day
+  offset: -59d
+  duration: 60d
+echarts:
+  series:
+    - type: scatter
+      data:
+        ha_entity: sensor.heat_pump_cop
+        group:
+          every: 1d
+          func: avg
+        x:
+          ha_entity: sensor.outdoor_temperature
+          group:
+            every: 1d
+            func: avg
+```
+
+The x-axis becomes a value axis with the unit of the x sensor, and the tooltip shows both values and the day. Series
+types `scatter`, `effectScatter` and `line` take x values; a chart with x values cannot also show time series.
+
 ### Forecasts and other sources
 
 Data that is not in the history, like a forecast, comes from the entity's current state (`source: state`) or from
@@ -532,6 +561,7 @@ Options of a data reference:
 | `group` | `{every: 15m, func: avg}`; `func`: `raw` `avg` `min` `max` `first` `last` `sum` `median` `delta` `increase` `diff` ([which one?](#grouping)), or the shapes `range` `ohlc` `box` ([shapes](#shapes-and-heatmaps)) | thinned out to the chart width |
 | `pivot` | `day` or `week`: a heatmap with a row per day/week, the `group` buckets as columns | – |
 | `reduce` | items (pie slices, gauges): `last` (current state), or `sum` `avg` `min` `max` over the span | `last` |
+| `x` | a data reference for the x values: the series becomes points of x and y (scatter), each value paired with the x value at its time ([one sensor against another](#one-sensor-against-another)) | – |
 | `service`, `service_data` | for `source: service`, e.g. `weather.get_forecasts` with `{type: hourly}`; a value can be `"EVAL:(hass) => …"`, computed on every call | – |
 | `map` | for `source: state` / `service`: `"EVAL:(x) => [[time, value], …]"`, gets the state object or the service response | – |
 | `refresh` | only for `source: service`: how often to call it, e.g. `1h`; `manual` calls it once | `15m` |

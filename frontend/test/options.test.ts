@@ -259,6 +259,53 @@ describe("value formatting", () => {
   });
 });
 
+describe("x values (data.x)", () => {
+  const day = Date.UTC(2026, 10, 27, 11); // 12:00 in Berlin, the middle of a day bucket
+  const echarts = (group?: Record<string, any>) => ({
+    dataZoom: [{ type: "inside" }],
+    series: [{ type: "scatter", name: "COP", data: { ha_entity: "sensor.h", ...(group ? { group } : {}), x: { ha_entity: "sensor.t", ...(group ? { group } : {}) } } }],
+  });
+  const buildXY = (e: Record<string, any>) => {
+    const refs = findRefs(e, {});
+    const seriesData = new Map<FoundRef, SeriesPoint[]>();
+    for (const r of refs) seriesData.set(r, r.kind === "x" ? [[day, 2.46], [day + D, -1]] : [[day, 3.1], [day + D, null]]);
+    return buildOptions({ echarts: e, refs, hass, el: document.documentElement, timeZone: "Europe/Berlin", seriesData, transforms: new Map(), zoom: true } as BuildContext);
+  };
+
+  it("draws [x, y, time] points on a value axis with the x entity's unit, without time axis, toolbox or axis tooltip", () => {
+    const o = buildXY(echarts({ every: "1d", func: "avg" }));
+    expect(o.series[0].data).toEqual([[2.46, 3.1, day]]);
+    expect(o.xAxis.type).toBe("value");
+    expect(o.xAxis.scale).toBe(true);
+    expect(o.xAxis.axisLabel.formatter(-1.5)).toBe("-1,5 °C");
+    expect(o.yAxis.axisLabel.formatter(55)).toBe("55 %");
+    expect(o.tooltip.trigger).toBe("item");
+    expect(o.toolbox).toBeUndefined();
+  });
+
+  it("the tooltip names the day of a daily point, then the x value and the series value", () => {
+    const o = buildXY(echarts({ every: "1d", func: "avg" }));
+    const html = o.series[0].tooltip.formatter({ value: [2.46, 3.1, day], marker: "<i></i>", seriesName: "COP" });
+    expect(html).toContain("27.11.2026");
+    expect(html).not.toContain("12:00");
+    expect(html).toMatch(/Temp:<\/span>&nbsp;<b>2,5 °C<\/b>/);
+    expect(html).toMatch(/<i><\/i><span>COP:<\/span>&nbsp;<b>3,1 %<\/b>/);
+  });
+
+  it("ungrouped points show their time too", () => {
+    const o = buildXY(echarts());
+    expect(o.series[0].tooltip.formatter({ value: [2.46, 3.1, day], seriesName: "COP" })).toContain("12:00");
+  });
+
+  it("keeps the user's axis and tooltip", () => {
+    const e = echarts({ every: "1d", func: "avg" });
+    const o = buildXY({ ...e, xAxis: { type: "log", axisLabel: { formatter: "{value}!" } }, series: [{ ...e.series[0], tooltip: { formatter: "mine" } }] });
+    expect(o.xAxis.type).toBe("log");
+    expect(o.xAxis.axisLabel.formatter).toBe("{value}!");
+    expect(o.series[0].tooltip.formatter).toBe("mine");
+  });
+});
+
 describe("tooltip", () => {
   it("lays time series out like Apex: time in a header, a row per series with the value in bold", () => {
     const { options } = build({ series: [{ data: { ha_entity: "sensor.t" } }, { name: "<b>H</b>", data: { ha_entity: "sensor.h" } }] }, { range: { start: 0, end: 86_400_000 } });
