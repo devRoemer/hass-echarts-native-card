@@ -2,7 +2,7 @@
 // buildOptions: references resolved, "we only fill what is empty", user always wins.
 
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { axisTooltip, bandRenderItem, bucketLabels, buildOptions, dataUpdate, dayBucket, escapeHtml, nearestValue, refAt, resolveSeries, type BuildContext } from "../src/options";
+import { axisTooltip, bandRenderItem, bucketLabels, buildOptions, dataUpdate, dayBucket, escapeHtml, nearestValue, refAt, resolveSeries, zoneTicks, type BuildContext } from "../src/options";
 import { findRefs, type FoundRef } from "../src/refs";
 import { echartsLocale, formatNumber } from "../src/format";
 import { toolboxTexts } from "../src/localize";
@@ -192,6 +192,35 @@ describe("time formatting", () => {
     expect(build(ts, { range: { start: day.start - 12 * H, end: day.end } }).options.xAxis.axisLabel.formatter(day.start)).toBe("28. Nov.");
     expect(options.xAxis.axisLabel.hideOverlap).toBe(true);
     expect(build(ts, { range: day, timeZone: "America/New_York" }).options.xAxis.axisLabel.formatter(noon)).toBe("07:00");
+  });
+  it("labels midnight with the date in every language, also where it is written 0:00 or with other digits", () => {
+    const span = { start: day.start - 12 * H, end: day.end };
+    for (const language of ["es", "cs", "hu", "fi", "ja", "he", "fa"]) {
+      const f = build(ts, { range: span, hass: { ...hass, locale: { language } } }).options.xAxis.axisLabel.formatter;
+      expect(f(day.start), language).not.toMatch(/:/);
+    }
+  });
+  it("puts the ticks at full hours and midnights of the HA zone when the browser has another one", () => {
+    // The tests' browser zone is Berlin: no ticks of the card's own there.
+    expect(build(ts, { range: day }).options.xAxis.axisLabel.customValues).toBeUndefined();
+    const ny = { start: Date.parse("2026-11-27T05:00:00Z"), end: Date.parse("2026-11-29T05:00:00Z") };
+    const x = build(ts, { range: ny, timeZone: "America/New_York" }).options.xAxis;
+    const hours = x.axisLabel.customValues.map((t: number) => new Date(t - 5 * H).getUTCHours());
+    expect(hours.every((h: number) => h % 6 === 0)).toBe(true);
+    expect(x.axisLabel.customValues).toContain(Date.parse("2026-11-28T05:00:00Z")); // midnight in New York
+    expect(x.axisTick.customValues).toEqual(x.axisLabel.customValues);
+    // The card's ticks are all inside: ECharts must not drop the first and last label.
+    expect(x.axisLabel).toMatchObject({ showMinLabel: true, showMaxLabel: true });
+    expect(x.axisLabel.formatter(Date.parse("2026-11-28T05:00:00Z"))).toBe("28. Nov.");
+    // Over 2 days: one tick per day, at New York's midnight.
+    const week = build(ts, { range: { start: ny.start, end: ny.start + 7 * D }, timeZone: "America/New_York" }).options.xAxis.axisLabel.customValues;
+    expect(week.every((t: number) => (t - 5 * H) % D === 0)).toBe(true);
+    // A wide card has room for more ticks, but over 2 days still one per day at most.
+    const wide = zoneTicks({ start: ny.start, end: ny.start + 3 * D }, 3 * D, "America/New_York", 1600);
+    expect(wide.every((t: number) => (t - 5 * H) % D === 0)).toBe(true);
+    // Half-hour zones get full hours of their own.
+    const india = build(ts, { range: day, timeZone: "Asia/Kolkata" }).options.xAxis.axisLabel.customValues;
+    expect(india.every((t: number) => (t + 5.5 * H) % H === 0)).toBe(true);
   });
   it("leaves ticks at the ends of the span without text", () => {
     const f = build(ts, { range: day }).options.xAxis.axisLabel.formatter;
@@ -533,7 +562,7 @@ describe("day, week and month buckets", () => {
     expect(options.xAxis.axisLabel.formatter(Date.UTC(2025, 10, 16))).toBe("Nov. 2025");
   });
   it("rolling spans, mixed buckets and own labels keep the time axis labels", () => {
-    expect(build({ series: [g("1d")] }, { timeZone: "UTC", range: { start: day + H, end: day + 7 * D } }).options.xAxis.axisLabel.customValues).toBeUndefined();
+    expect(build({ series: [g("1d")] }, { timeZone: "Europe/Berlin", range: { start: day + H, end: day + 7 * D } }).options.xAxis.axisLabel.customValues).toBeUndefined();
     expect(build({ series: [g("1d")], xAxis: { axisLabel: { customValues: [1] } } }, { timeZone: "UTC", range: { start: day, end: day + D } }).options.xAxis.axisLabel.customValues).toEqual([1]);
     expect(bucketLabels({ refs: findRefs({ series: [g("1d")] }, {}), timeZone: "UTC" })).toBeUndefined();
   });
@@ -573,7 +602,8 @@ describe("zoom", () => {
     const { options } = build({ ...zoomable, xAxis: [{}, {}] }, { zoom: true, range: { start: 1000, end: 2000 }, extent: { start: 500, end: 2000 } });
     expect(dataUpdate(options)).toEqual({
       series: [{ data: options.series[0].data }],
-      xAxis: [{ min: 500, max: 2000, axisLabel: { formatter: options.xAxis[0].axisLabel.formatter }, minInterval: 0 }],
+      // Labels and ticks of the card's own are cleared (null) when there are none, e.g. after zooming out of buckets.
+      xAxis: [{ min: 500, max: 2000, axisLabel: { formatter: options.xAxis[0].axisLabel.formatter, customValues: null, showMinLabel: false, showMaxLabel: false }, axisTick: { customValues: null }, minInterval: 0 }],
       dataZoom: [{ startValue: 1000, endValue: 2000 }, { startValue: 1000, endValue: 2000 }, {}],
     });
   });
@@ -582,7 +612,7 @@ describe("zoom", () => {
     const { options } = build({ series: [{ data: { ha_entity: "sensor.t", group: { every: "1d", func: "max" } } }, 5] }, { timeZone: "UTC", range: { start: day, end: day + 2 * D } });
     const update = dataUpdate(options);
     expect(update.series).toEqual([{ data: options.series[0].data }, {}]);
-    expect(update.xAxis[0]).toEqual({ min: day, max: day + 2 * D, minInterval: 0, axisLabel: { formatter: options.xAxis.axisLabel.formatter, customValues: [day + D / 2, day + 1.5 * D] }, axisTick: { customValues: [day, day + D, day + 2 * D] } });
+    expect(update.xAxis[0]).toEqual({ min: day, max: day + 2 * D, minInterval: 0, axisLabel: { formatter: options.xAxis.axisLabel.formatter, customValues: [day + D / 2, day + 1.5 * D], showMinLabel: true, showMaxLabel: true }, axisTick: { customValues: [day, day + D, day + 2 * D] } });
     expect(dataUpdate({ series: { data: [1] } })).toEqual({ series: [{ data: [1] }] });
   });
 });

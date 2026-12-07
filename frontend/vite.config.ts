@@ -27,6 +27,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // The browser's zone is Berlin everywhere (CI runs in UTC): ECharts' ticks and the card's own ticks depend on it.
+    env: { TZ: "Europe/Berlin" },
     include: ["test/**/*.test.ts"],
     coverage: {
       provider: "v8",
