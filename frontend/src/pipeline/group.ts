@@ -1,7 +1,7 @@
 // Bucketing of time series with aggregate functions.
 
 import { SHAPE_FUNCS, type GroupFunc, type ShapeFunc } from "../config";
-import { addDuration, parseCalendarDuration, startOf, tzOffset } from "../time";
+import { addDays, addDuration, parseCalendarDuration, startOf, startOfDays, tzOffset } from "../time";
 import type { Point, ShapedPoint } from "../types";
 
 type Aggregate = (values: number[], prevLast: number | null) => number | null;
@@ -59,7 +59,8 @@ export interface Bucketer {
 }
 
 /**
- * Buckets for `every`: fixed durations ("10m", "2h", "1d") or calendar months/years ("1mo", "3mo", "1y"),
+ * Buckets for `every`: fixed durations ("10m", "2h"), calendar days and weeks ("1d", "1w": local midnight to
+ * midnight, 23 or 25 hours over a DST change; weeks start on Monday) or calendar months/years ("1mo", "3mo", "1y"),
  * which start on the 1st at local midnight (multi-month buckets aligned to January) and have their real length.
  */
 export function makeBucketer(every: string | number, timeZone: string): Bucketer {
@@ -78,6 +79,8 @@ export function makeBucketer(every: string | number, timeZone: string): Bucketer
   }
   const ms = d.ms;
   if (ms <= 0) throw new Error(`group.every "${every}" must be positive`);
+  const days = ms / 86_400_000;
+  if (Number.isInteger(days)) return { start: (ts) => startOfDays(ts, days, timeZone), next: (b) => addDays(b, days, timeZone) };
   return { start: (ts) => bucketStart(ts, ms, timeZone), next: (b) => bucketStart(b + ms + 1, ms, timeZone) };
 }
 

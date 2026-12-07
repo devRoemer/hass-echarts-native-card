@@ -149,6 +149,22 @@ function zonedToInstant(y: number, mo: number, d: number, h: number, mi: number,
   return guess - tzOffset(first, timeZone);
 }
 
+/** Monday 1970-01-05: runs of days count from it, so runs of 7 days are calendar weeks. */
+const FIRST_MONDAY = Date.UTC(1970, 0, 5);
+
+/** Local midnight that starts the run of `n` days containing `ts` (runs count from Monday 1970-01-05). */
+export function startOfDays(ts: number, n: number, timeZone: string): number {
+  const p = zonedParts(ts, timeZone);
+  const day = Math.round((Date.UTC(p.year, p.month - 1, p.day) - FIRST_MONDAY) / 86_400_000);
+  return zonedToInstant(1970, 1, 5 + Math.floor(day / n) * n, 0, 0, timeZone);
+}
+
+/** The same wall-clock time `n` days later: 23 or 25 hours per day over a DST change. */
+export function addDays(ts: number, n: number, timeZone: string): number {
+  const p = zonedParts(ts, timeZone);
+  return zonedToInstant(p.year, p.month, p.day + n, p.hour, p.minute, timeZone);
+}
+
 export function startOf(ts: number, unit: SpanUnit, timeZone: string): number {
   const p = zonedParts(ts, timeZone);
   switch (unit) {

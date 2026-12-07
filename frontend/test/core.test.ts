@@ -610,6 +610,26 @@ describe("calendar months and years", () => {
     expect(iso(q.start(Date.parse("2026-11-15T00:00:00Z")))).toBe("2026-10-01T00:00:00.000Z");
     expect(iso(makeBucketer("1y", "UTC").start(Date.parse("2026-11-15T00:00:00Z")))).toBe("2026-01-01T00:00:00.000Z");
   });
+  it("day buckets run from local midnight to midnight, 25 hours on the night the clocks go back", () => {
+    const b = makeBucketer("1d", "Europe/Berlin");
+    // 25 Oct 2026: the clocks go back at 03:00 CEST.
+    const day = b.start(Date.parse("2026-10-25T12:00:00Z"));
+    expect(iso(day)).toBe("2026-10-24T22:00:00.000Z");
+    expect(iso(b.next(day))).toBe("2026-10-25T23:00:00.000Z");
+    expect(iso(b.next(b.next(day)))).toBe("2026-10-26T23:00:00.000Z");
+    // One value per hour: the long day sums 25 of them, no 1-hour bucket in between.
+    const data: Point[] = [];
+    for (let t = Date.parse("2026-10-23T22:00:00Z"); t < Date.parse("2026-10-26T23:00:00Z"); t += H) data.push([t, 1]);
+    const sums = group(data, "sum", "1d", Date.parse("2026-10-23T22:00:00Z"), Date.parse("2026-10-26T23:00:00Z"), "Europe/Berlin", false);
+    expect(sums.map((p) => p[1])).toEqual([24, 25, 24]);
+  });
+  it("week buckets are calendar weeks from Monday", () => {
+    const w = makeBucketer("1w", "Europe/Berlin");
+    // Thursday 26 Nov 2026 lies in the week from Monday 23 Nov.
+    const week = w.start(Date.parse("2026-11-26T12:00:00Z"));
+    expect(iso(week)).toBe("2026-11-22T23:00:00.000Z");
+    expect(iso(w.next(week))).toBe("2026-11-29T23:00:00.000Z");
+  });
   it("groups hourly statistics into months, at the middle of each month", () => {
     // Hourly values of a monthly running value that resets at the end of each month.
     const data: Point[] = [];
