@@ -208,6 +208,13 @@ describe("time formatting", () => {
     expect(build(ts, { range: { start: 0, end: 7 * D } }).options.xAxis.axisLabel.formatter(noon)).toBe("28. Nov.");
     expect(build(ts, { range: { start: 0, end: 365 * D } }).options.xAxis.axisLabel.formatter(noon)).toBe("Nov. 2026");
   });
+  it("ticks whole days on spans labeled with dates, so no date repeats", () => {
+    expect(build(ts, { range: { start: 0, end: 3 * D } }).options.xAxis.minInterval).toBe(D);
+    expect(build(ts, { range: { start: 0, end: 2 * D } }).options.xAxis.minInterval).toBeUndefined();
+    expect(build({ ...ts, xAxis: { axisLabel: { formatter: "{HH}" } } }, { range: { start: 0, end: 3 * D } }).options.xAxis.minInterval).toBeUndefined();
+    expect(dataUpdate(build(ts, { range: { start: 0, end: 3 * D } }).options).xAxis[0].minInterval).toBe(D);
+    expect(dataUpdate(build(ts, { range: day }).options).xAxis[0].minInterval).toBe(0);
+  });
   it("the tooltip names the time in the HA zone", () => {
     expect(build(ts, { range: day }).options.xAxis.axisPointer.label.formatter({ value: noon })).toContain("13:00");
   });
@@ -566,7 +573,7 @@ describe("zoom", () => {
     const { options } = build({ ...zoomable, xAxis: [{}, {}] }, { zoom: true, range: { start: 1000, end: 2000 }, extent: { start: 500, end: 2000 } });
     expect(dataUpdate(options)).toEqual({
       series: [{ data: options.series[0].data }],
-      xAxis: [{ min: 500, max: 2000, axisLabel: { formatter: options.xAxis[0].axisLabel.formatter } }],
+      xAxis: [{ min: 500, max: 2000, axisLabel: { formatter: options.xAxis[0].axisLabel.formatter }, minInterval: 0 }],
       dataZoom: [{ startValue: 1000, endValue: 2000 }, { startValue: 1000, endValue: 2000 }, {}],
     });
   });
@@ -575,7 +582,7 @@ describe("zoom", () => {
     const { options } = build({ series: [{ data: { ha_entity: "sensor.t", group: { every: "1d", func: "max" } } }, 5] }, { timeZone: "UTC", range: { start: day, end: day + 2 * D } });
     const update = dataUpdate(options);
     expect(update.series).toEqual([{ data: options.series[0].data }, {}]);
-    expect(update.xAxis[0]).toEqual({ min: day, max: day + 2 * D, axisLabel: { formatter: options.xAxis.axisLabel.formatter, customValues: [day + D / 2, day + 1.5 * D] }, axisTick: { customValues: [day, day + D, day + 2 * D] } });
+    expect(update.xAxis[0]).toEqual({ min: day, max: day + 2 * D, minInterval: 0, axisLabel: { formatter: options.xAxis.axisLabel.formatter, customValues: [day + D / 2, day + 1.5 * D] }, axisTick: { customValues: [day, day + D, day + 2 * D] } });
     expect(dataUpdate({ series: { data: [1] } })).toEqual({ series: [{ data: [1] }] });
   });
 });

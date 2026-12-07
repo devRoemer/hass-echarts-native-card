@@ -625,6 +625,9 @@ function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string)
   const lo = typeof x.min === "number" ? x.min : undefined;
   const hi = typeof x.max === "number" ? x.max : undefined;
   const atEdge = (v: number) => (lo !== undefined && v >= lo && v - lo < edge) || (hi !== undefined && v <= hi && hi - v < edge);
+  // Spans over 2 days are labeled with dates (formatAxisTime): ticks of whole days, or ECharts' ticks of hours would
+  // repeat each date.
+  if (x.axisLabel?.formatter === undefined && length > 2 * 86_400_000) fillPath(x, "minInterval", 86_400_000);
   fillPath(x, "axisLabel.formatter", (v: number) => (atEdge(v) ? "" : formatAxisTime(locale, tz, v, length, hour12)));
   fillPath(x, "axisLabel.hideOverlap", true);
   fillPath(x, "axisPointer.label.formatter", (p: { value: number }) => formatTooltipTime(locale, tz, p.value, hour12));
@@ -662,7 +665,11 @@ export function dataUpdate(options: Record<string, any>): Record<string, any> {
   if (x && typeof x === "object") {
     const patch: Record<string, any> = { min: x.min, max: x.max };
     // The label formatter knows the span's ends (no text at the edges): it moves along with them.
-    if (typeof x.axisLabel?.formatter === "function") patch.axisLabel = { formatter: x.axisLabel.formatter };
+    // So do the ticks of whole days, which come and go as zooming crosses 2 days.
+    if (typeof x.axisLabel?.formatter === "function") {
+      patch.axisLabel = { formatter: x.axisLabel.formatter };
+      patch.minInterval = x.minInterval ?? 0;
+    }
     if (x.axisLabel?.customValues) patch.axisLabel = { ...patch.axisLabel, customValues: x.axisLabel.customValues };
     if (x.axisTick?.customValues) patch.axisTick = { customValues: x.axisTick.customValues };
     update.xAxis = [patch];
