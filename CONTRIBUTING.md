@@ -64,7 +64,7 @@ Check those by hand in a Home Assistant instance before a release.
 
 ## README and gallery screenshots
 
-`docs/images/showcase-*.png` are rendered from `frontend/dev/showcase.ts`, `docs/images/readme/*.png` from the README
+`docs/images/readme/*.png` are rendered from the README
 YAML blocks marked `<!-- shot: name -->`, and `docs/images/examples/*.png` from `examples/*.yaml`, all with mock data
 and a frozen clock. A new marked block or example needs its two pictures, and a new example a starting `#` comment
 and an entry in `examples/README.md` (CI checks all three):

@@ -1,22 +1,59 @@
-# ECharts Native Card
+<p align="center">
+  <img src="custom_components/hass_echarts_native_card/brand/icon@2x.png" width="96" alt="">
+</p>
 
-A Home Assistant card for [Apache ECharts](https://echarts.apache.org/), the chart library Home Assistant's own history
-and energy charts are built with. You write ECharts options as they are in the
-[ECharts option reference](https://echarts.apache.org/en/option.html), and the card fills them with your Home Assistant
-data.
+<h1 align="center">ECharts Native Card</h1>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/showcase-dark.png">
-  <img alt="Example cards: temperatures with a setpoint line, heat pump flow/return with spread bars, hourly energy today vs. yesterday, daily COP colored by value, donut, gauge, radar, 30 days from long-term statistics, heatmap" src="docs/images/showcase-light.png">
-</picture>
+<p align="center">
+  <a href="https://hacs.xyz/"><img alt="HACS custom" src="https://img.shields.io/badge/HACS-custom-41BDF5"></a>
+  <img alt="Home Assistant 2026.5+" src="https://img.shields.io/badge/Home%20Assistant-2026.5%2B-18BCF2?logo=homeassistant&logoColor=white">
+  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/github/license/devRoemer/hass-echarts-native-card"></a>
+</p>
 
-The configuration of every card in this picture is in [frontend/dev/showcase.ts](frontend/dev/showcase.ts).
+<p align="center">
+  <b>The whole of <a href="https://echarts.apache.org/">Apache ECharts</a> on your Home Assistant dashboard.</b><br>
+  You write the chart in ECharts' own option format, exactly as in their docs and examples,<br>
+  and point its data at your entities. Every chart type and option works, with nothing in between.
+</p>
 
-**[Try the live demo](https://devroemer.github.io/hass-echarts-native-card/)**: a Home Assistant dashboard in your browser with
-simulated sensors. Edit the charts with the card's own editor (or in YAML) and watch the preview update, like in Home
-Assistant. Nothing to install, and your changes stay in your browser.
+<p align="center">
+  <a href="https://devroemer.github.io/hass-echarts-native-card/"><b>Live demo</b></a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="examples/README.md">Examples</a> ·
+  <a href="#reference">Reference</a> ·
+  <a href="https://github.com/devRoemer/hass-echarts-native-card/discussions/13">Migrating from apexcharts-card</a>
+</p>
 
-### Why this card?
+## Quick start
+
+1. Add this repository to Home Assistant:
+
+   [![Open this repository in your Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=devRoemer&repository=hass-echarts-native-card&category=integration)
+
+   or add `https://github.com/devRoemer/hass-echarts-native-card` as type *Integration* in the Home Assistant
+   marketplace (or HACS). Download **ECharts Native Card** and restart Home Assistant.
+2. **Settings → Devices & services → Add integration → ECharts Native Card.** It downloads ECharts and serves it locally.
+3. Reload the browser, add *ECharts Native Card* to a dashboard, switch to the code editor and paste:
+
+```yaml
+type: custom:hass-echarts-native-card
+span: 24h
+echarts:
+  title:
+    text: Living room
+  series:
+    - type: line
+      areaStyle: {}
+      data:
+        ha_entity: sensor.living_room_temperature
+```
+
+Everything under `echarts:` is a normal ECharts option object; `ha_entity` is where the card puts the sensor's
+history. Name, unit, number format, time axis and theme colors come from Home Assistant. To try it without
+installing anything, open the [live demo](https://devroemer.github.io/hass-echarts-native-card/): a dashboard with
+simulated sensors where you can edit every chart with the card's editor or in YAML.
+
+## Why this card?
 
 Home Assistant's own charts use ECharts, but they only show what the history and statistics cards offer. This card
 gives you the whole library: you write ECharts options exactly as in the ECharts docs and only mark where your Home
