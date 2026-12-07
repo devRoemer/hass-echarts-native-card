@@ -154,7 +154,7 @@ export const FIXTURES: Fixture[] = [
       legend: ["Flow", "Return", "Spread"],
       text: ["Flow / return temperature", "Flow: 34.0 °C", "Return: 31.5 °C", "Spread: 2.5 °C"],
       drawn: { 2: 12 },
-      yRange: { 0: [15, 55], 1: [0, 10] },
+      yRange: { 0: [10, 60], 1: [0, 10] },
       // Bars sit in the middle of their 2-hour bucket, so no time shift is needed.
       step: { 2: 2 * 3600_000 },
       data: { 0: { minPoints: 280, firstBefore: "2026-11-27T12:05:00Z" }, 2: { minPoints: 12, maxPoints: 13, firstBefore: "2026-11-27T14:00:00Z" } },
