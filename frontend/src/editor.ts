@@ -5,7 +5,7 @@ import { CARD_TAG } from "./card";
 import { COMBINERS, PERIODS, STATS, validateConfig } from "./config";
 import { isRef, ITEM_TYPES, seriesType } from "./refs";
 import { hasText, localize, type TextKey } from "./localize";
-import { formatDuration } from "./time";
+import { formatDuration, parseDuration } from "./time";
 import type { HomeAssistant } from "./types";
 
 /**
@@ -272,6 +272,14 @@ const FILL_CHOICES = ["null", "last", "zero"];
  * do not have are shown as they are.
  */
 /** A duration as the fields show it: numbers in YAML are milliseconds (3600000 → 1h), so writing them back stays valid. */
+const isZero = (value: unknown): boolean => {
+  try {
+    return (typeof value === "string" || typeof value === "number") && parseDuration(value) === 0;
+  } catch {
+    return false;
+  }
+};
+
 const durationText = (value: unknown): string => (typeof value === "number" && Number.isFinite(value) ? formatDuration(value) : String(value));
 
 export function dataValues(own: Record<string, any>, timeSeries: boolean, defaults: Record<string, any> = {}): Record<string, unknown> {
@@ -291,7 +299,8 @@ export function dataValues(own: Record<string, any>, timeSeries: boolean, defaul
     values.stat = ref.stat ?? "";
     values.group_every = ref.group?.every !== undefined ? durationText(ref.group.every) : ref.group?.func === "raw" ? "raw" : "";
     values.group_func = ref.group?.func ?? "avg";
-    values.offset = ref.offset === undefined ? "" : durationText(ref.offset);
+    // No shift: not set, or set to 0 (which turns off a shift from the card's defaults).
+    values.offset = ref.offset === undefined || isZero(ref.offset) ? "" : durationText(ref.offset);
   }
   return values;
 }
@@ -327,10 +336,16 @@ export function applyDataValues(
   }
   if (changed("period")) set("period", after.period, ["hour", ""]);
   if (changed("stat")) set("stat", after.stat, [""]);
-  if (changed("offset")) set("offset", after.offset, ["", null]);
+  if (changed("offset")) {
+    // No shift over a shift from the card's defaults: 0, else the default would apply again.
+    if (!after.offset && defaults.offset !== undefined && !isZero(defaults.offset)) out.offset = "0s";
+    else set("offset", after.offset, ["", null]);
+  }
   if (changed("group_every") || changed("group_func")) {
     const every = after.group_every ? String(after.group_every) : "";
     const func = (after.group_func as string) || "avg";
+    // A box plot or candlestick needs an interval: a cleared field or "every value" keeps the one it has.
+    if (isShape(before) && (every === "" || every === "raw")) return out;
     if (every === "raw") out.group = { func: "raw" };
     // From every value to an interval: averaged, unless a shape (box, candle) needs its own function.
     else if (every) out.group = { every, func: func === "raw" ? "avg" : func };
@@ -353,7 +368,7 @@ const text = (hass: HomeAssistant, key: string, fallback: string) => (hasText(ke
  * The data fields of a row, only where they apply (combine for lists, period for statistics…): source and grouping
  * shown, the rarely needed ones (attribute, shift in time, unavailable values) under "More".
  */
-function dataSchema(hass: HomeAssistant, values: Record<string, unknown>, entity: string | undefined): Record<string, unknown>[] {
+function dataSchema(hass: HomeAssistant, values: Record<string, unknown>, entity: string | undefined, defaults: Record<string, any> = {}): Record<string, unknown>[] {
   const select = (values_: string[], current: unknown, label: (v: string) => string, custom = false) => ({
     select: { mode: "dropdown", ...(custom ? { custom_value: true } : {}), options: choices(values_, current, label) },
   });
@@ -377,13 +392,13 @@ function dataSchema(hass: HomeAssistant, values: Record<string, unknown>, entity
         name: "",
         schema: [
           { name: "period", selector: select([...PERIODS], values.period, (v) => text(hass, `period.${v}`, v)) },
-          { name: "stat", selector: select(["", ...STATS], values.stat, (v) => text(hass, `stat.${v || "auto"}`, v)) },
+          { name: "stat", selector: select(defaults.stat === undefined ? ["", ...STATS] : [...STATS], values.stat, (v) => text(hass, `stat.${v || "auto"}`, v)) },
         ],
       };
       if (values.source === "statistics") fields.push(statistics);
       else more.push(statistics);
     }
-    const durations = durationChoices(hass, values);
+    const durations = durationChoices(hass, values, defaults);
     // Durations can be typed: the form value is the label (see Choice).
     const typed = (list: Choice[]) => ({ select: { mode: "dropdown", custom_value: true, options: asOptions(list) } });
     const group: Record<string, unknown>[] = [{ name: "group_every", selector: typed(durations.group_every) }];
@@ -401,9 +416,10 @@ function dataSchema(hass: HomeAssistant, values: Record<string, unknown>, entity
 const isShape = (values: Record<string, unknown>) => SHAPE_GROUP_FUNCS.includes(String(values.group_func)) && values.group_every !== "";
 
 /** The choices of the fields that take typed durations (group interval, shift in time), with their labels. */
-function durationChoices(hass: HomeAssistant, values: Record<string, unknown>): { group_every: Choice[]; offset: Choice[] } {
+function durationChoices(hass: HomeAssistant, values: Record<string, unknown>, defaults: Record<string, any> = {}): { group_every: Choice[]; offset: Choice[] } {
   const withCurrent = (keys: string[], current: unknown) => (typeof current === "string" && current !== "" && !keys.includes(current) ? [...keys, current] : keys);
-  const every = isShape(values) ? GROUP_EVERY_CHOICES.filter((v) => v !== "" && v !== "raw") : GROUP_EVERY_CHOICES;
+  // A shape needs an interval; a grouping from the card's defaults cannot be turned off (only changed).
+  const every = isShape(values) ? GROUP_EVERY_CHOICES.filter((v) => v !== "" && v !== "raw") : defaults.group !== undefined ? GROUP_EVERY_CHOICES.filter((v) => v !== "") : GROUP_EVERY_CHOICES;
   const everyLabel = (v: string) => (v === "raw" ? localize(hass, "func.raw") : v ? localize(hass, "group.every", { d: v }) : localize(hass, "group.none"));
   const offsetLabel = (v: string) => (v ? text(hass, `offset.${v}`, v) : localize(hass, "offset.none"));
   return {
@@ -413,16 +429,16 @@ function durationChoices(hass: HomeAssistant, values: Record<string, unknown>): 
 }
 
 /** The data values as the form shows them: typed durations as their labels. */
-function formValues(hass: HomeAssistant, values: Record<string, unknown>): Record<string, unknown> {
+function formValues(hass: HomeAssistant, values: Record<string, unknown>, defaults: Record<string, any> = {}): Record<string, unknown> {
   if (!("group_every" in values)) return values;
-  const durations = durationChoices(hass, values);
+  const durations = durationChoices(hass, values, defaults);
   return { ...values, group_every: labelOf(durations.group_every, String(values.group_every)), offset: labelOf(durations.offset, String(values.offset)) };
 }
 
 /** The form's values as config values: picked labels back to their keys, typed durations as they are. */
-function configValues(hass: HomeAssistant, shown: Record<string, unknown>, value: Record<string, unknown>): Record<string, unknown> {
+function configValues(hass: HomeAssistant, shown: Record<string, unknown>, value: Record<string, unknown>, defaults: Record<string, any> = {}): Record<string, unknown> {
   if (!("group_every" in shown)) return value;
-  const durations = durationChoices(hass, shown);
+  const durations = durationChoices(hass, shown, defaults);
   const out = { ...value };
   if ("group_every" in value) out.group_every = keyOf(durations.group_every, value.group_every ?? "");
   if ("offset" in value) out.offset = keyOf(durations.offset, value.offset ?? "");
@@ -667,6 +683,8 @@ export class HassEChartsNativeCardEditor extends LitElement {
       const yaml = this.renderRoot?.querySelector("ha-yaml-editor") as any;
       if (yaml?.setValue) yaml.setValue(options);
       else this.initialOptions = options;
+      // The field shows valid options again.
+      this._yamlInvalid = false;
       // Rows added or removed there: the open rows (by position) would be other ones now.
       if (rowsBefore !== this.rows.length) this.open = new Set();
     }
@@ -809,13 +827,19 @@ export class HassEChartsNativeCardEditor extends LitElement {
   private chartKindChanged(ev: CustomEvent): void {
     ev.stopPropagation();
     const kind = (ev.detail.value as { type?: string }).type;
+    // A chart of values without items (all removed) can change too: only time series need the row.
     const first = this.rows[0];
-    if (kind && first) this.changeKind(first, kind);
+    if (kind && (first || this.items)) this.changeKind(first, kind);
   }
 
   private renderRow(row: SeriesRow) {
     if (!row.ref) {
-      return html`<div class="row"><span class="note">${localize(this.hass, this.items ? "value.no_ref" : "series.no_ref", { n: row.index + 1 })}</span>${this.rowButtons(row.index)}</div>`;
+      // A sankey, radar or treemap has its references deeper in its data: it is edited in YAML, but it has entities.
+      const deep = !this.items && JSON.stringify(row.entry).includes('"ha_entity"');
+      const note = deep
+        ? localize(this.hass, "series.yaml", { n: row.index + 1, type: typeName(this.hass, seriesKind(row.entry)) })
+        : localize(this.hass, this.items ? "value.no_ref" : "series.no_ref", { n: row.index + 1 });
+      return html`<div class="row"><span class="note">${note}</span>${this.rowButtons(row.index)}</div>`;
     }
     const current = row.entry.itemStyle?.color;
     const color = hexToRgb(current);
@@ -833,7 +857,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
     const values = dataValues(row.ref, !this.items, this._config.defaults ?? {});
     const entities: string[] = Array.isArray(row.ref.ha_entity) ? row.ref.ha_entity : [row.ref.ha_entity];
     const stack = !this.items && STACK_KINDS.includes(kind);
-    const data = { entity: entities, name, ...(this.items ? {} : { type: kind }), ...(stack ? { stack: row.entry.stack !== undefined } : {}), ...(color ? { color } : {}), ...formValues(this.hass, values) };
+    const data = { entity: entities, name, ...(this.items ? {} : { type: kind }), ...(stack ? { stack: row.entry.stack !== undefined } : {}), ...(color ? { color } : {}), ...formValues(this.hass, values, this._config.defaults ?? {}) };
     const helper = (field: string): string | undefined => {
       if (field === "color") return otherColor;
       if (field === "name" && yamlName) return localize(this.hass, "span.yaml");
@@ -867,7 +891,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
         <ha-form
           .hass=${this.hass}
           .data=${data}
-          .schema=${seriesSchema(this.items ? undefined : kindOptions(this.hass, SERIES_KINDS, kind), stack, dataSchema(this.hass, values, first), yamlName)}
+          .schema=${seriesSchema(this.items ? undefined : kindOptions(this.hass, SERIES_KINDS, kind), stack, dataSchema(this.hass, values, first, this._config.defaults ?? {}), yamlName)}
           .computeLabel=${(s: { name: string }) => (SERIES_LABELS[s.name] ? localize(this.hass, SERIES_LABELS[s.name]) : s.name)}
           .computeHelper=${(s: { name: string }) => helper(s.name)}
           @value-changed=${(ev: CustomEvent) => this.seriesChanged(row, ev)}
@@ -940,10 +964,10 @@ export class HassEChartsNativeCardEditor extends LitElement {
     // without one the row could only be edited in YAML (remove it instead).
     const picked = [value.entity ?? []].flat().filter((e): e is string => typeof e === "string" && e !== "");
     const entity = !picked.length ? row.ref!.ha_entity : picked.length === 1 ? picked[0] : picked;
-    const ref = applyDataValues({ ...row.ref, ha_entity: entity }, shown, configValues(this.hass, shown, value), defaults);
+    const ref = applyDataValues({ ...row.ref, ha_entity: entity }, shown, configValues(this.hass, shown, value, defaults), defaults);
     // The name only changes when its field did: a name the field cannot show (a live value) stays.
     const oldName = typeof row.entry.name === "string" ? row.entry.name : "";
-    const nameChanged = typeof row.entry.name !== "object" && "name" in value && (value.name ?? "") !== oldName;
+    const nameChanged = !(row.entry.name !== null && typeof row.entry.name === "object") && "name" in value && (value.name ?? "") !== oldName;
     // One entity left: nothing to combine.
     if (!Array.isArray(entity)) delete ref.combine;
     // A color only changes when the picker sent a different one: colors the picker cannot show (var(), EVAL) stay,
@@ -978,10 +1002,10 @@ export class HassEChartsNativeCardEditor extends LitElement {
    * A new "Draw as" that changes the whole chart: to a chart of values (every series becomes an item), between
    * charts of values, or back to time series (every item becomes a series). False for a change of one series.
    */
-  private changeKind(row: SeriesRow, kind: string): boolean {
+  private changeKind(row: SeriesRow | undefined, kind: string): boolean {
     const toValues = CHART_KINDS.includes(kind);
     if (!this.items && !toValues) return false;
-    const current = this.items ? seriesKind(this.series[0]) : seriesKind(row.entry);
+    const current = this.items ? seriesKind(this.series[0]) : seriesKind(row!.entry);
     if (kind === current) return false;
     let series: Record<string, any>[];
     if (this.items && toValues) series = [valueSeries(this.series[0], kind, this.series[0].data), ...this.series.slice(1)];
@@ -995,7 +1019,14 @@ export class HassEChartsNativeCardEditor extends LitElement {
         .map((item: any) => (isRef(item) ? item : item?.value))
         .filter(isRef)
         .filter((r) => (r.reduce ?? "last") === "last");
-      const scale = gaugeScale(refs.flatMap((r) => [r.ha_entity].flat()).map((e: string) => this.hass?.states?.[e]));
+      const states = refs.flatMap((r) => {
+        const own = [r.ha_entity].flat().map((e: string) => this.hass?.states?.[e]);
+        // A sum of several entities: the needle shows the sum, so the scale is for that.
+        if (!Array.isArray(r.ha_entity) || (r.combine ?? "sum") !== "sum") return own;
+        const sum = own.reduce((total, s) => total + Number(s?.state), 0);
+        return Number.isFinite(sum) ? [{ state: String(sum), attributes: own[0]?.attributes }] : [];
+      });
+      const scale = gaugeScale(states);
       series[0] = { ...series[0], ...scale };
     }
     this.setOptions(echarts);
@@ -1044,7 +1075,8 @@ export class HassEChartsNativeCardEditor extends LitElement {
     const kind = this.commonKind;
     const added = withKind({ data: ref }, kind);
     // Into the stack when all the others are stacked on one (stacked bars stay stacked bars).
-    const stack = this.sharedStack;
+    const stackable = this.series.filter((s) => s && typeof s === "object" && STACK_KINDS.includes(seriesKind(s)));
+    const stack = stackable.every((s) => s.stack !== undefined) ? this.sharedStack : undefined;
     if (stack !== undefined && STACK_KINDS.includes(kind)) added.stack = stack;
     this.setRows([...this.series, added]);
   }
@@ -1066,6 +1098,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
   /** Changes from the series list also go into the YAML field (which otherwise only takes its first value). */
   private setOptions(options: Record<string, any>): void {
     (this.renderRoot.querySelector("ha-yaml-editor") as any)?.setValue?.(options);
+    this._yamlInvalid = false;
     this.emit({ ...this._config, echarts: options });
   }
 

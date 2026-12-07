@@ -348,8 +348,24 @@ describe("editor", () => {
     el.shadowRoot.querySelector("ha-entity-picker.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.b" } }));
     expect(events.at(-1).echarts.series[1]).toEqual({ type: "bar", stack: "power", data: { ha_entity: "sensor.b" } });
     expect(el.shadowRoot.querySelector(".row").secondary).toContain("(power)");
+    // Only some series stacked: a new one is not.
+    const some = await editor({ type: "x", echarts: { series: [stacked, { type: "bar", data: { ha_entity: "sensor.c" } }] } });
+    some.el.shadowRoot.querySelector("ha-entity-picker.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.b" } }));
+    expect(some.events.at(-1).echarts.series[2].stack).toBeUndefined();
+    // name: (empty in YAML) can be typed over.
+    const unnamed = await editor({ type: "x", echarts: { series: [{ name: null, data: { ha_entity: "sensor.a" } }] } });
+    const form = unnamed.el.shadowRoot.querySelector(".row ha-form");
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, name: "Foo" } } }));
+    expect(unnamed.events.at(-1).echarts.series[0].name).toBe("Foo");
+    // A chart of values without items can still be drawn as another one.
+    const empty = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [] }] } });
+    empty.el.shadowRoot.querySelector("ha-form.kind").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { type: "gauge" } } }));
+    expect(empty.events.at(-1).echarts.series[0].type).toBe("gauge");
     const gauge = await editor({ type: "x", echarts: { series: [{ type: "gauge", data: [{ ha_entity: "sensor.a" }] }, { type: "line", data: [1, 2] }] } });
     expect(gauge.el.shadowRoot.querySelector(".hidden-series").textContent).toContain("Series 2 (Line)");
+    // A sankey has its entities deeper in its data: not "no ha_entity".
+    const sankey = await editor({ type: "x", echarts: { series: [{ type: "sankey", links: [{ source: "a", target: "b", value: { ha_entity: "sensor.a" } }] }] } });
+    expect(sankey.el.shadowRoot.querySelector(".row .note").textContent).toBe("Series 1 (Sankey): its entities are set in YAML below.");
   });
 
   it("warns that form changes replace YAML with an error; titles in a list stay YAML", async () => {
@@ -360,6 +376,10 @@ describe("editor", () => {
     await el.updateComplete;
     expect(warning.hidden).toBe(false);
     expect(el.shadowRoot.querySelector("ha-form.chart").hidden).toBe(true);
+    // Options written into the field from elsewhere are valid again.
+    el.setConfig({ type: "x", echarts: { series: [] } });
+    await el.updateComplete;
+    expect(warning.hidden).toBe(true);
   });
 
   it("stacks series with a switch, combines several entities, reduces slices from the span", async () => {
@@ -470,6 +490,11 @@ describe("editor", () => {
     await reduced.el.updateComplete;
     reduced.el.shadowRoot.querySelector("ha-form.kind").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { type: "gauge" } } }));
     expect(reduced.events.at(-1).echarts.series[0]).toEqual({ type: "gauge", data: [{ ha_entity: "sensor.a", reduce: "sum" }] });
+    // Summed entities: the scale fits the sum.
+    const summed = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [{ ha_entity: ["sensor.a", "sensor.b", "sensor.c"] }] }] } });
+    summed.el.hass = { states: { "sensor.a": { state: "80" }, "sensor.b": { state: "80" }, "sensor.c": { state: "80" } } };
+    summed.el.shadowRoot.querySelector("ha-form.kind").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { type: "gauge" } } }));
+    expect(summed.events.at(-1).echarts.series[0].max).toBe(500);
     const tooltip = { tooltip: { trigger: "axis", confine: true } };
     withoutAxes(tooltip);
     expect(tooltip).toEqual({ tooltip: { confine: true } });
@@ -710,6 +735,17 @@ describe("editor", () => {
     // An attribute is read from the history: the source says so.
     expect(attr.data.source).toBe("history");
     expect(attr.schema.find((f: any) => f.name === "source").selector.select.options.map((o: any) => o.value)).toEqual(["history"]);
+    // A shift from the defaults is turned off with 0 (shown as no shift); grouping and statistic from the defaults
+    // have no "none" to pick, it would not count.
+    const withDefaults = { offset: "-1d", stat: "mean", group: { every: "1h", func: "max" } };
+    const own = { ha_entity: "sensor.a" };
+    const shownDefaults = dataValues(own, true, withDefaults);
+    expect(applyDataValues(own, shownDefaults, { ...shownDefaults, offset: "" }, withDefaults)).toEqual({ ha_entity: "sensor.a", offset: "0s" });
+    expect(dataValues({ ha_entity: "sensor.a", offset: "0s" }, true, withDefaults).offset).toBe("");
+    const defaulted = await editor({ type: "x", defaults: withDefaults, echarts: { series: [{ data: { ha_entity: "sensor.a", source: "statistics" } }] } });
+    const fields = JSON.stringify(defaulted.el.shadowRoot.querySelector(".row ha-form").schema);
+    expect(fields).not.toContain('"value":"","label":"Auto');
+    expect(fields).not.toContain("Automatic (chart width)");
   });
 
   it("writes only the data keys the user changed, keeping YAML as written", () => {
@@ -725,6 +761,10 @@ describe("editor", () => {
     const hourly = { ha_entity: "sensor.a", group: { every: "1h", func: "max" } };
     expect(applyDataValues(hourly, dataValues(hourly, true), { ...dataValues(hourly, true), group_every: "raw" }).group).toEqual({ func: "raw" });
     expect(applyDataValues(ref, shown, { ...shown, group_every: "" }).group).toBeUndefined();
+    // A box plot keeps an interval: clearing the field or "every value" leaves the one it has.
+    const box = { ha_entity: "sensor.a", group: { every: "1d", func: "box" } };
+    expect(applyDataValues(box, dataValues(box, true), { ...dataValues(box, true), group_every: "" })).toEqual(box);
+    expect(applyDataValues(box, dataValues(box, true), { ...dataValues(box, true), group_every: "raw" })).toEqual(box);
     expect(applyDataValues({ ha_entity: "sensor.a", group: { every: "1h", func: "max" } }, dataValues({ ha_entity: "sensor.a", group: { every: "1h", func: "max" } }, true), { group_every: "", group_func: "max" })).toEqual({
       ha_entity: "sensor.a",
     });
