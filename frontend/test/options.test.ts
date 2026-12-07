@@ -63,10 +63,10 @@ describe("fills only what is empty", () => {
     expect(options.animation).toBe(false);
     expect(options.tooltip).toMatchObject({ trigger: "axis", padding: 0 });
     expect(options.series[0]).toMatchObject({ type: "line", showSymbol: false, name: "Temp" });
-    expect(options.xAxis).toMatchObject({ type: "time", min: 1000, max: 2000 });
+    expect(options.xAxis).toMatchObject({ type: "time", min: 1000, max: 2000, containShape: false, axisLabel: { showMinLabel: false, showMaxLabel: false } });
     expect(options.yAxis).toMatchObject({ scale: true });
     expect(options.legend).toBeUndefined();
-    expect(options.grid).toMatchObject({ top: 16, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "axisLabel" });
+    expect(options.grid).toMatchObject({ left: 10, right: 15, top: 16, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "axisLabel" });
   });
   it("user values win", () => {
     const { options } = build(
@@ -84,6 +84,16 @@ describe("fills only what is empty", () => {
   it("a user's min or max leaves the span alone", () => {
     expect(build({ ...ts, xAxis: { max: 9 } }, { range: { start: 1000, end: 2000 } }).options.xAxis).toMatchObject({ type: "time", max: 9 });
     expect(build({ ...ts, xAxis: { max: 9 } }, { range: { start: 1000, end: 2000 } }).options.xAxis.min).toBeUndefined();
+  });
+  it("a user's edge labels stay", () => {
+    const x = build({ ...ts, xAxis: { axisLabel: { showMaxLabel: true } } }, { range: { start: 1000, end: 2000 } }).options.xAxis;
+    expect(x.axisLabel).toMatchObject({ showMinLabel: false, showMaxLabel: true });
+  });
+  it("a user's containShape stays", () => {
+    expect(build({ ...ts, xAxis: { containShape: true } }, { range: { start: 1000, end: 2000 } }).options.xAxis.containShape).toBe(true);
+  });
+  it("a user's min or max keeps ECharts' containShape", () => {
+    expect(build({ ...ts, xAxis: { max: 9 } }, { range: { start: 1000, end: 2000 } }).options.xAxis.containShape).toBeUndefined();
   });
   it("bars start at zero, other series fit the axis to the data", () => {
     const { options } = build({ series: [{ type: "bar", data: { ha_entity: "sensor.t" } }, { type: "line", yAxisIndex: 1, data: { ha_entity: "sensor.h" } }], yAxis: [{}, {}] });
@@ -179,9 +189,15 @@ describe("time formatting", () => {
   it("labels short spans with times in the HA language and zone, midnight with the date", () => {
     const { options } = build(ts, { range: day });
     expect(options.xAxis.axisLabel.formatter(noon)).toBe("13:00");
-    expect(options.xAxis.axisLabel.formatter(day.start)).toBe("28. Nov.");
+    expect(build(ts, { range: { start: day.start - 12 * H, end: day.end } }).options.xAxis.axisLabel.formatter(day.start)).toBe("28. Nov.");
     expect(options.xAxis.axisLabel.hideOverlap).toBe(true);
     expect(build(ts, { range: day, timeZone: "America/New_York" }).options.xAxis.axisLabel.formatter(noon)).toBe("07:00");
+  });
+  it("leaves ticks at the ends of the span without text", () => {
+    const f = build(ts, { range: day }).options.xAxis.axisLabel.formatter;
+    expect(f(day.start + H)).toBe("");
+    expect(f(day.end - H)).toBe("");
+    expect(f(day.start + 3 * H)).toBe("03:00");
   });
   it("follows the 12/24 h setting of the HA profile", () => {
     const en = { ...hass, locale: { language: "en" } };
@@ -545,7 +561,7 @@ describe("zoom", () => {
     const { options } = build({ ...zoomable, xAxis: [{}, {}] }, { zoom: true, range: { start: 1000, end: 2000 }, extent: { start: 500, end: 2000 } });
     expect(dataUpdate(options)).toEqual({
       series: [{ data: options.series[0].data }],
-      xAxis: [{ min: 500, max: 2000 }],
+      xAxis: [{ min: 500, max: 2000, axisLabel: { formatter: options.xAxis[0].axisLabel.formatter } }],
       dataZoom: [{ startValue: 1000, endValue: 2000 }, { startValue: 1000, endValue: 2000 }, {}],
     });
   });
@@ -554,7 +570,7 @@ describe("zoom", () => {
     const { options } = build({ series: [{ data: { ha_entity: "sensor.t", group: { every: "1d", func: "max" } } }, 5] }, { timeZone: "UTC", range: { start: day, end: day + 2 * D } });
     const update = dataUpdate(options);
     expect(update.series).toEqual([{ data: options.series[0].data }, {}]);
-    expect(update.xAxis[0]).toEqual({ min: day, max: day + 2 * D, axisLabel: { customValues: [day + D / 2, day + 1.5 * D] }, axisTick: { customValues: [day, day + D, day + 2 * D] } });
+    expect(update.xAxis[0]).toEqual({ min: day, max: day + 2 * D, axisLabel: { formatter: options.xAxis.axisLabel.formatter, customValues: [day + D / 2, day + 1.5 * D] }, axisTick: { customValues: [day, day + D, day + 2 * D] } });
     expect(dataUpdate({ series: { data: [1] } })).toEqual({ series: [{ data: [1] }] });
   });
 });

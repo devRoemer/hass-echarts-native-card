@@ -391,8 +391,8 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
   if (cartesian && user.grid === undefined) {
     const title = asArray(user.title).some((t: any) => t?.text);
     user.grid = {
-      left: 8,
-      right: 16,
+      left: 10,
+      right: 15,
       top: title ? 40 : toolbox ? 36 : 16,
       bottom: user.legend !== undefined && user.legend?.show !== false ? 36 : 8,
       outerBoundsMode: "same",
@@ -567,6 +567,9 @@ export function axisTooltip(params: unknown, series: unknown[], header?: unknown
   );
 }
 
+/** Ticks closer to an end of the time axis than this share of the span get no label. */
+const EDGE_LABEL_GAP = 0.08;
+
 /** The time axis: the span (or the zoom extent), labels and the tooltip's time in the HA language and time zone. */
 function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string): void {
   const range = ctx.extent ?? ctx.range;
@@ -574,6 +577,13 @@ function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string)
     // The axis shows the span, not whatever the data happens to cover (gaps at the start stay visible).
     x.min = range.start;
     x.max = range.end;
+    // Exactly the span: ECharts 6 would widen it so bars at the edges fit whole (containShape), which leaves the
+    // lines short of the edges. Edge bars are cut off at the border instead.
+    fillPath(x, "containShape", false);
+    // No labels at the very start and end: they would be the odd times of the span's edges (16:15), and ECharts
+    // keeps room for half a label beyond the edge even when it hides one for overlapping.
+    fillPath(x, "axisLabel.showMinLabel", false);
+    fillPath(x, "axisLabel.showMaxLabel", false);
   }
   const tz = ctx.timeZone;
   const labels = ctx.range && !x.axisLabel?.formatter && !x.axisLabel?.customValues ? bucketLabels(ctx) : undefined;
@@ -593,7 +603,13 @@ function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string)
   // Like HA: times on short spans, dates at midnight and on long spans; in the HA time zone and 12/24 h setting.
   const length = ctx.range ? ctx.range.end - ctx.range.start : 86_400_000;
   const hour12 = uses12Hour(ctx.hass);
-  fillPath(x, "axisLabel.formatter", (v: number) => formatAxisTime(locale, tz, v, length, hour12));
+  // No text for ticks right at the ends of the axis: ECharts keeps room for their labels beyond the edge before it
+  // hides them for overlapping, which leaves a wide margin. The update sends this formatter along as the span moves.
+  const edge = length * EDGE_LABEL_GAP;
+  const lo = typeof x.min === "number" ? x.min : undefined;
+  const hi = typeof x.max === "number" ? x.max : undefined;
+  const atEdge = (v: number) => (lo !== undefined && v >= lo && v - lo < edge) || (hi !== undefined && v <= hi && hi - v < edge);
+  fillPath(x, "axisLabel.formatter", (v: number) => (atEdge(v) ? "" : formatAxisTime(locale, tz, v, length, hour12)));
   fillPath(x, "axisLabel.hideOverlap", true);
   fillPath(x, "axisPointer.label.formatter", (p: { value: number }) => formatTooltipTime(locale, tz, p.value, hour12));
 }
@@ -628,8 +644,10 @@ export function dataUpdate(options: Record<string, any>): Record<string, any> {
   const update: Record<string, any> = { series };
   const x = Array.isArray(options.xAxis) ? options.xAxis[0] : options.xAxis;
   if (x && typeof x === "object") {
-    const patch: Record<string, unknown> = { min: x.min, max: x.max };
-    if (x.axisLabel?.customValues) patch.axisLabel = { customValues: x.axisLabel.customValues };
+    const patch: Record<string, any> = { min: x.min, max: x.max };
+    // The label formatter knows the span's ends (no text at the edges): it moves along with them.
+    if (typeof x.axisLabel?.formatter === "function") patch.axisLabel = { formatter: x.axisLabel.formatter };
+    if (x.axisLabel?.customValues) patch.axisLabel = { ...patch.axisLabel, customValues: x.axisLabel.customValues };
     if (x.axisTick?.customValues) patch.axisTick = { customValues: x.axisTick.customValues };
     update.xAxis = [patch];
   }
