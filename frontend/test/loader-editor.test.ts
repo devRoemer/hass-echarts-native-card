@@ -173,7 +173,7 @@ describe("editor", () => {
     expect(el.formData.refresh).toBe("Every 30m");
     expect(form.computeLabel({ name: "more" })).toBe("More card options");
     expect(form.computeHelper({ name: "height" })).toContain("sections view");
-    expect(form.computeHelper({ name: "refresh" })).toContain("at least 1m");
+    expect(form.computeHelper({ name: "refresh" })).toContain("from 1m to 24d");
 
     const action = { action: "navigate", navigation_path: "/energy" };
     el.formChanged(new CustomEvent("value-changed", { detail: { value: { ...el.formData, height: 320, tap_action: action } } }));

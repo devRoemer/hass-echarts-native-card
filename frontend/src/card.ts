@@ -18,6 +18,8 @@ export const CARD_VERSION = "1.4.0";
 export const CARD_TAG = "hass-echarts-native-card";
 
 const DEFAULT_HEIGHT = 280;
+/** The longest wait of setTimeout (2^31 - 1 ms); longer waits run at once. */
+const MAX_TIMEOUT = 2 ** 31 - 1;
 const RENDER_THROTTLE = 1000;
 /** Data-only redraws wait at most this long, however little of the chart a new value changes. */
 const MAX_DATA_WAIT = 60_000;
@@ -351,8 +353,13 @@ export class HassEChartsNativeCard extends LitElement {
     }
     if (typeof this.config.span === "object") {
       // Fixed spans (e.g. today) jump to the next period when the current one ends.
-      const wait = nextSpanChange(this.config.span, Date.now(), tz) - Date.now() + 1000;
-      if (wait < 2 ** 31) this.rangeTimer = window.setTimeout(() => this.restartSources(), wait);
+      // Browsers wait at most MAX_TIMEOUT (about 24.8 days; a month or year can be longer): wait in steps.
+      const due = nextSpanChange(this.config.span, Date.now(), tz) + 1000;
+      const wait = () => {
+        const left = due - Date.now();
+        this.rangeTimer = window.setTimeout(left > MAX_TIMEOUT ? wait : () => this.restartSources(), Math.min(left, MAX_TIMEOUT));
+      };
+      if (Number.isFinite(due)) wait();
     }
     if (this.config.refresh !== "live" && this.config.refresh !== "manual") {
       const every = parseDuration(this.config.refresh);
@@ -524,11 +531,11 @@ export class HassEChartsNativeCard extends LitElement {
   }
 
   private async renderChart(): Promise<void> {
-    // Wait for the first size measurement (it decides the height mode); onResize schedules again.
-    if (!this._hass || !this.config || !this.isConnected || !this.container || !this.width) return;
-    // Off-screen or in a hidden tab: nothing to draw; the next render picks up all changes. The feeds still forget
-    // what the span moved past, or they would grow for as long as the card stays hidden.
-    if (!this.visible || document.hidden) {
+    if (!this._hass || !this.config || !this.isConnected || !this.container) return;
+    // Not laid out yet (the first size measurement decides the height mode; onResize schedules again), off-screen or
+    // in a hidden tab: nothing to draw; the next render picks up all changes. The feeds still forget what the span
+    // moved past, or they would grow for as long as the card stays hidden (also a card hidden from the start).
+    if (!this.width || !this.visible || document.hidden) {
       if (this.running) {
         this.moveRange(Date.now());
         this.trimSources();
@@ -609,7 +616,10 @@ export class HassEChartsNativeCard extends LitElement {
       if (e instanceof EChartsLoadError && e.code === "load_failed" && generation === this.generation) this.retryLoad();
     } finally {
       this.rendering = false;
-      if ((this.dirtyData || this.dirtyOptions) && generation === this.generation && !this._fatal) this.scheduleRender();
+      // A new config or a reconnect during the render (e.g. while ECharts was loading) dropped this render and the
+      // ones scheduled meanwhile: render again. Otherwise only for changes that arrived meanwhile.
+      const stale = generation !== this.generation;
+      if (this.isConnected && (stale || ((this.dirtyData || this.dirtyOptions) && !this._fatal))) this.scheduleRender();
     }
   }
 

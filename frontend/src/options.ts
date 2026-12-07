@@ -9,7 +9,7 @@ import { parseState, toNumber } from "./pipeline/process";
 import { isTimeSeries, replaceRefs, seriesType, ITEM_TYPES, type FoundRef } from "./refs";
 import { pairPoints } from "./pipeline/pair";
 import { makeBucketer, maxOf, minOf } from "./pipeline/group";
-import { parseCalendarDuration } from "./time";
+import { addDays, addDuration, browserTimeZone, parseCalendarDuration, startOf, startOfDays, tzOffset } from "./time";
 import { resolveCssVars } from "./theme";
 import { uses12Hour } from "./format";
 import type { HomeAssistant, SeriesPoint } from "./types";
@@ -636,10 +636,58 @@ function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string)
   const atEdge = (v: number) => (lo !== undefined && v >= lo && v - lo < edge) || (hi !== undefined && v <= hi && hi - v < edge);
   // Spans over 2 days are labeled with dates (formatAxisTime): ticks of whole days, or ECharts' ticks of hours would
   // repeat each date.
-  if (x.axisLabel?.formatter === undefined && length > 2 * 86_400_000) fillPath(x, "minInterval", 86_400_000);
+  const own = x.axisLabel?.formatter === undefined && x.axisLabel?.customValues === undefined && x.interval === undefined;
+  if (own && length > 2 * 86_400_000) fillPath(x, "minInterval", 86_400_000);
+  // ECharts puts its ticks at full hours and midnights of the browser's zone. When HA shows another zone, the card
+  // places them itself, at full hours and midnights of the HA zone.
+  const ticks = own && range && zoneDiffers(tz, range) ? zoneTicks(range, length, tz, (ctx.el as HTMLElement).clientWidth) : undefined;
+  if (ticks) {
+    fillPath(x, "axisLabel.customValues", ticks);
+    fillPath(x, "axisTick.customValues", ticks);
+    showEdgeLabels();
+  }
   fillPath(x, "axisLabel.formatter", (v: number) => (atEdge(v) ? "" : formatAxisTime(locale, tz, v, length, hour12)));
   fillPath(x, "axisLabel.hideOverlap", true);
   fillPath(x, "axisPointer.label.formatter", (p: { value: number }) => formatTooltipTime(locale, tz, p.value, hour12));
+}
+
+/** The HA zone has another offset than the browser's somewhere in the range. */
+function zoneDiffers(tz: string, range: { start: number; end: number }): boolean {
+  if (tz === browserTimeZone()) return false;
+  const browser = (t: number) => -new Date(t).getTimezoneOffset() * 60_000;
+  return tzOffset(range.start, tz) !== browser(range.start) || tzOffset(range.end, tz) !== browser(range.end);
+}
+
+const HOUR = 3_600_000;
+/** Steps of the card's own ticks: hours, days, weeks (from Monday) and months, as ECharts picks them. */
+const TICK_STEPS: { ms: number; hours?: number; days?: number; months?: number }[] = [
+  ...[1, 2, 3, 6, 12].map((hours) => ({ ms: hours * HOUR, hours })),
+  ...[1, 2, 7, 14].map((days) => ({ ms: days * 24 * HOUR, days })),
+  ...[1, 3, 6, 12].map((months) => ({ ms: months * 30.44 * 24 * HOUR, months })),
+];
+
+/** Ticks at full hours, midnights, Mondays or the 1st in the zone, about one per 80 px. */
+export function zoneTicks(range: { start: number; end: number }, length: number, tz: string, width = 0): number[] {
+  const most = Math.max(2, Math.floor((width || 400) / 80));
+  // Spans over 2 days are labeled with dates (formatAxisTime): whole days at least, or dates would repeat.
+  const step = TICK_STEPS.find((s) => length / s.ms <= most && (length <= 2 * 24 * HOUR || s.ms >= 24 * HOUR)) ?? TICK_STEPS[TICK_STEPS.length - 1];
+  const out: number[] = [];
+  if (step.hours) {
+    // Every full hour of the zone whose hour is a multiple of the step (zones with half-hour offsets included).
+    for (let t = startOf(range.start, "hour", tz); t <= range.end; t += HOUR) {
+      const hour = Math.round((((t + tzOffset(t, tz)) % 86_400_000) + 86_400_000) % 86_400_000 / HOUR);
+      if (t >= range.start && hour % step.hours === 0) out.push(t);
+    }
+  } else if (step.days) {
+    for (let t = startOfDays(range.start, step.days, tz); t <= range.end; t = addDays(t, step.days, tz)) if (t >= range.start) out.push(t);
+  } else {
+    const n = step.months!;
+    for (let t = startOf(range.start, "month", tz); t <= range.end; t = addDuration(t, { months: 1, ms: 0 }, tz)) {
+      const month = new Date(t + 15 * 86_400_000).getUTCMonth();
+      if (t >= range.start && month % n === 0) out.push(t);
+    }
+  }
+  return out;
 }
 
 /**
@@ -675,12 +723,21 @@ export function dataUpdate(options: Record<string, any>): Record<string, any> {
     const patch: Record<string, any> = { min: x.min, max: x.max };
     // The label formatter knows the span's ends (no text at the edges): it moves along with them.
     // So do the ticks of whole days, which come and go as zooming crosses 2 days.
+    // The card's labels and ticks change with the window (bucket labels, ticks in the HA zone, none): they are
+    // always sent, null clears what the chart had (a merge would keep it).
     if (typeof x.axisLabel?.formatter === "function") {
-      patch.axisLabel = { formatter: x.axisLabel.formatter };
+      patch.axisLabel = {
+        formatter: x.axisLabel.formatter,
+        customValues: x.axisLabel.customValues ?? null,
+        showMinLabel: x.axisLabel.showMinLabel ?? null,
+        showMaxLabel: x.axisLabel.showMaxLabel ?? null,
+      };
+      patch.axisTick = { customValues: x.axisTick?.customValues ?? null };
       patch.minInterval = x.minInterval ?? 0;
+    } else {
+      if (x.axisLabel?.customValues) patch.axisLabel = { customValues: x.axisLabel.customValues };
+      if (x.axisTick?.customValues) patch.axisTick = { customValues: x.axisTick.customValues };
     }
-    if (x.axisLabel?.customValues) patch.axisLabel = { ...patch.axisLabel, customValues: x.axisLabel.customValues };
-    if (x.axisTick?.customValues) patch.axisTick = { customValues: x.axisTick.customValues };
     update.xAxis = [patch];
   }
   if (options.dataZoom !== undefined) {

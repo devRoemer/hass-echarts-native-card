@@ -11,6 +11,11 @@ export const CARD_KEYS = ["span", "refresh", "time_zone", "height", "defaults", 
  * every open dashboard, so a typo like 0s or 1s must not flood Home Assistant.
  */
 export const MIN_REFRESH = 60_000;
+/**
+ * Longest refresh: browsers run longer intervals (over 2^31 - 1 ms, about 24.8 days) at once, so the card would
+ * reload in a loop.
+ */
+export const MAX_REFRESH = 24 * 86_400_000;
 
 export const REF_KEY = "ha_entity";
 export const REF_KEYS = [
@@ -173,11 +178,12 @@ function validateRefresh(path: string, value: unknown): string {
   return duration(path, value);
 }
 
-/** The card's refresh: live, manual or a duration of at least MIN_REFRESH. */
+/** The card's refresh: live, manual or a duration from MIN_REFRESH to MAX_REFRESH. */
 function validateCardRefresh(value: unknown): string {
   const refresh = validateRefresh("refresh", value);
-  if (refresh !== "live" && refresh !== "manual" && !(parseDuration(refresh) >= MIN_REFRESH)) {
-    throw new ConfigError("refresh", "must be live, manual or at least 1m (each refresh loads all data again)");
+  const ms = refresh === "live" || refresh === "manual" ? undefined : parseDuration(refresh);
+  if (ms !== undefined && !(ms >= MIN_REFRESH && ms <= MAX_REFRESH)) {
+    throw new ConfigError("refresh", "must be live, manual or at least 1m and at most 24d (each refresh loads all data again)");
   }
   return refresh;
 }
@@ -269,8 +275,9 @@ export function checkRef(path: string, own: Partial<DataRef>, defaults: Partial<
   }
   // Every open dashboard calls the service; a lower limit keeps a typo like 1s from flooding Home Assistant.
   const refresh = source === "service" ? merged.refresh : undefined;
-  if (refresh !== undefined && refresh !== "live" && refresh !== "manual" && parseDuration(refresh) < MIN_REFRESH) {
-    throw new ConfigError(`${path}.refresh`, "must be at least 1m for source: service");
+  const ms = refresh === undefined || refresh === "live" || refresh === "manual" ? undefined : parseDuration(refresh);
+  if (ms !== undefined && !(ms >= MIN_REFRESH && ms <= MAX_REFRESH)) {
+    throw new ConfigError(`${path}.refresh`, "must be at least 1m and at most 24d for source: service");
   }
   if (merged.pivot && !merged.group?.every) {
     throw new ConfigError(`${path}.group`, `pivot: ${merged.pivot} needs group: {every: …} (the columns, e.g. 1h for day, 1d for week)`);

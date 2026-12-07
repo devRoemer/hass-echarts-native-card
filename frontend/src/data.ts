@@ -124,7 +124,9 @@ export class SeriesSource implements DataSource {
 
   private maybeBackfill(start: number, points: Sample[]): void {
     const first = points[0]?.[0] ?? Date.now();
-    if (first <= start + BACKFILL_TOLERANCE || this.backfillFor === first) return;
+    // Again only when the history starts earlier than before (its first answer may be incomplete). Trimming the feed
+    // to the moving span starts it later; that is no gap, and a new request would reach further back with every trim.
+    if (first <= start + BACKFILL_TOLERANCE || (this.backfillFor !== undefined && first >= this.backfillFor)) return;
     const stateObj = this.hass().states[this.ref.ha_entity];
     if (!hasStatistics(stateObj)) return;
     this.backfillFor = first;
