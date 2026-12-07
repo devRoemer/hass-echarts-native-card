@@ -589,6 +589,14 @@ const EDGE_LABEL_GAP = 0.08;
 /** The time axis: the span (or the zoom extent), labels and the tooltip's time in the HA language and time zone. */
 function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string): void {
   const range = ctx.extent ?? ctx.range;
+  const ownEdgeLabels = x.axisLabel?.showMinLabel === undefined && x.axisLabel?.showMaxLabel === undefined;
+  // Labels the card places itself (customValues) are all inside the axis: ECharts would hide the first and last of
+  // them with showMinLabel/showMaxLabel off.
+  const showEdgeLabels = () => {
+    if (!ownEdgeLabels) return;
+    x.axisLabel.showMinLabel = true;
+    x.axisLabel.showMaxLabel = true;
+  };
   if (range && x.min === undefined && x.max === undefined) {
     // The axis shows the span, not whatever the data happens to cover (gaps at the start stay visible).
     x.min = range.start;
@@ -609,6 +617,7 @@ function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string)
     const tip = new Intl.DateTimeFormat(locale, months ? { month: "long", year: "numeric", timeZone: tz } : { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: tz });
     fillPath(x, "axisLabel.customValues", labels.middles);
     fillPath(x, "axisTick.customValues", labels.starts);
+    showEdgeLabels();
     fillPath(x, "axisLabel.formatter", (v: number) => fmt.format(v));
     // Labels that would touch are left out.
     fillPath(x, "axisLabel.hideOverlap", true);

@@ -557,12 +557,13 @@ test("server time zone labels differ from browser time zone", async ({ page }) =
   const label = await page.evaluate(
     ({ i, now }) => {
       const x = (window as any).__mounted[i].el.chart.getOption().xAxis[0];
-      return { axis: x.axisLabel.formatter(now), tooltip: x.axisPointer.label.formatter({ value: now }) };
+      // The span ends now; a tick right at the end has no label (no room beyond the edge), so 3 hours earlier.
+      return { axis: x.axisLabel.formatter(now - 3 * 3_600_000), tooltip: x.axisPointer.label.formatter({ value: now }) };
     },
     { i: index, now: FIXED_NOW },
   );
-  // 12:00 UTC = 07:00 in New York (browser runs in Berlin, 13:00).
-  expect(label.axis).toBe("07:00 AM");
+  // 09:00 UTC = 04:00 in New York (browser runs in Berlin, 10:00); the tooltip at 12:00 UTC = 07:00 in New York.
+  expect(label.axis).toBe("04:00 AM");
   expect(label.tooltip).toContain("7:00");
 });
 
@@ -1160,10 +1161,17 @@ test("warnings of the card and the ECharts toolbox speak the HA language", async
       features: Object.keys(model.get("feature")),
       reset: model.getModel(["feature", "restore"]).get("title"),
       zoom: model.getModel(["feature", "dataZoom"]).get(["title", "zoom"]),
+      zoomIn: model.getModel(["feature", "myZoomIn"]).get("title"),
       month: chart.getModel().getLocaleModel().get(["time", "month", 2]),
     };
   }, index);
-  expect(toolbox).toEqual({ features: ["dataZoom", "restore", "saveAsImage"], reset: "Zoom zurücksetzen", zoom: "Auswahl vergrößern", month: "März" });
+  expect(toolbox).toEqual({
+    features: ["dataZoom", "myZoomIn", "myZoomOut", "restore", "saveAsImage"],
+    reset: "Zoom zurücksetzen",
+    zoom: "Auswahl vergrößern",
+    zoomIn: "Vergrößern",
+    month: "März",
+  });
 });
 
 test("the toolbox is drawn in HA colors", async ({ page }) => {
