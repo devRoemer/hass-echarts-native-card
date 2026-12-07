@@ -335,6 +335,9 @@ describe("validation errors name the key", () => {
     [{ ...base, refresh: "30s" }, /refresh: must be live, manual or at least 1m/],
     [{ ...base, refresh: "-1m" }, /refresh: must be live, manual or at least 1m/],
     [{ ...base, refresh: "1m" }, /^(?!)/],
+    // Browsers run intervals over about 24.8 days at once: the card would reload in a loop.
+    [{ ...base, refresh: "24d" }, /^(?!)/],
+    [{ ...base, refresh: "30d" }, /refresh: must be live, manual or at least 1m and at most 24d/],
     [{ ...base, span: { start: "day", duration: "-1d" } }, /span.duration: must be positive/],
     [{ ...base, span: { start: "day", offset: "-1d", duration: "2d" } }, /^(?!)/],
     [{ ...base, defaults: { service: "get forecasts" } }, /defaults.service: must be a service/],
@@ -365,6 +368,7 @@ describe("validation errors name the key", () => {
     const svc = { ha_entity: "weather.home", source: "service", service: "weather.get_forecasts", map: "EVAL:(x) => []" };
     expect(() => findRefs({ series: [{ data: { ...svc, refresh: "30s" } }] }, {})).toThrow(/refresh: must be at least 1m/);
     expect(findRefs({ series: [{ data: { ...svc, refresh: "1m" } }] }, {})[0].ref.refresh).toBe("1m");
+    expect(() => findRefs({ series: [{ data: { ...svc, refresh: "30d" } }] }, {})).toThrow(/at most 24d/);
   });
   it("checks a reference together with the card's defaults", () => {
     // Source, service and group may come from defaults.

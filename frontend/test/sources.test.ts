@@ -310,6 +310,25 @@ describe("SeriesSource", () => {
     src.stop();
   });
 
+  it("auto: trimming the history to the moving span backfills nothing again", async () => {
+    const hass = fakeHass({ "sensor.a": { attributes: { state_class: "measurement" } } }, { "sensor.a": [{ start: range.start, end: range.start + H, mean: 7 }] });
+    const src = new SeriesSource(() => hass, ref({}), range, true, () => undefined);
+    src.start();
+    await flush();
+    hass.emit({ states: { "sensor.a": [{ s: "9", lu: (NOW - 10 * 24 * H) / 1000 }, { s: "8", lu: (NOW - 5 * 24 * H) / 1000 }] } });
+    await flush();
+    await flush();
+    expect(hass.ws).toHaveLength(1);
+    // The span moved on: the feed forgets the first state, so the history now starts later.
+    src.trim(NOW - 4 * 24 * H);
+    hass.emit({ states: { "sensor.a": [{ s: "10", lu: NOW / 1000 }] } });
+    await flush();
+    await flush();
+    expect(hass.ws).toHaveLength(1);
+    expect(src.loaded).toBe(true);
+    src.stop();
+  });
+
   it("auto: no backfill without state_class or when history covers the range", async () => {
     const hass = fakeHass({ "sensor.a": {} });
     const src = new SeriesSource(() => hass, ref({}), range, true, () => undefined);
