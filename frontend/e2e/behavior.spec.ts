@@ -149,6 +149,21 @@ test("a markLine at the average of the window follows zoom", async ({ page }) =>
   expect(await line()).not.toBe(before);
 });
 
+test("a card that gets hass and is attached before its config still starts", async ({ page }) => {
+  await openHarness(page);
+  const started = await page.evaluate(() => {
+    const w = window as any;
+    const el = document.createElement("hass-echarts-native-card") as any;
+    el.hass = w.__env.mock.hass;
+    document.body.appendChild(el);
+    el.setConfig({ type: "custom:hass-echarts-native-card", echarts: { series: [{ data: { ha_entity: "sensor.power" } }] } });
+    const result = { running: el.running, sources: el.sources.size };
+    el.remove();
+    return result;
+  });
+  expect(started).toEqual({ running: true, sources: 1 });
+});
+
 test("legend selection survives a full options update", async ({ page }) => {
   await openHarness(page);
   const { index } = await mount(page, {
@@ -1139,7 +1154,7 @@ test("the editor lists the series, adds and removes them (production bundle)", a
     // Fields that take typed durations hold the label of a choice (HA's combobox shows the value).
     group_every: "Automatic (chart width)",
     group_func: "avg",
-    offset: "No",
+    offset: "None",
   });
   expect(result.renamed).toMatchObject({ name: "Leistung", itemStyle: { color: "Dodgerblue" } });
   // Renaming writes no data defaults into the reference.

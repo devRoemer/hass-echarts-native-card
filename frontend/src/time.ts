@@ -67,7 +67,7 @@ export function parseCalendarDuration(input: string | number): CalendarDuration 
 export function addDuration(ts: number, d: CalendarDuration, timeZone: string): number {
   let t = ts;
   if (d.months) {
-    const p = zonedParts(ts, timeZone);
+    const p = dayParts(ts, timeZone);
     const target = p.year * 12 + (p.month - 1) + d.months;
     const year = Math.floor(target / 12);
     const month = (target % 12) + 1;
@@ -141,12 +141,29 @@ export function tzOffset(ts: number, timeZone: string): number {
   return asUtc - Math.floor(ts / 1000) * 1000;
 }
 
-/** Converts a wall-clock time in the zone to an instant. */
+/**
+ * Converts a wall-clock time in the zone to an instant. A time skipped by DST (02:00 on the change to summer time, or
+ * midnight in zones that change then) is the instant the clock jumps over it, whichever way the zone resolves it.
+ */
 function zonedToInstant(y: number, mo: number, d: number, h: number, mi: number, timeZone: string): number {
   const guess = Date.UTC(y, mo - 1, d, h, mi);
   const first = guess - tzOffset(guess, timeZone);
   // Second pass corrects for an offset change between guess and result (DST).
-  return guess - tzOffset(first, timeZone);
+  const at = guess - tzOffset(first, timeZone);
+  const p = zonedParts(at, timeZone);
+  // Resolved to an earlier wall time (zones west of UTC): forward by what is missing, to the jump.
+  const missing = guess - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+  return missing > 0 ? at + missing : at;
+}
+
+/**
+ * The wall-clock parts of `ts` to count days, months and years from. The first instant of a day counts as its midnight,
+ * also where DST skips midnight (the day starts at 01:00): the next day starts at midnight again, not at 01:00.
+ */
+function dayParts(ts: number, timeZone: string): ZonedParts {
+  const p = zonedParts(ts, timeZone);
+  if ((p.hour || p.minute) && zonedParts(ts - 1000, timeZone).day !== p.day) return { ...p, hour: 0, minute: 0, second: 0 };
+  return p;
 }
 
 /** Monday 1970-01-05: runs of days count from it, so runs of 7 days are calendar weeks. */
@@ -181,16 +198,12 @@ export function nextHours(b: number, n: number, timeZone: string): number {
  * zones that change then) starts when the clock jumps over it, whichever way the zone resolves the missing time.
  */
 function wallHour(y: number, mo: number, d: number, h: number, timeZone: string): number {
-  const at = zonedToInstant(y, mo, d, h, 0, timeZone);
-  const p = zonedParts(at, timeZone);
-  // Resolved to an earlier wall time (zones west of UTC): forward by what is missing, to the jump.
-  const missing = Date.UTC(y, mo - 1, d, h) - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
-  return missing > 0 ? at + missing : at;
+  return zonedToInstant(y, mo, d, h, 0, timeZone);
 }
 
 /** The same wall-clock time `n` days later: 23 or 25 hours per day over a DST change. */
 export function addDays(ts: number, n: number, timeZone: string): number {
-  const p = zonedParts(ts, timeZone);
+  const p = dayParts(ts, timeZone);
   return zonedToInstant(p.year, p.month, p.day + n, p.hour, p.minute, timeZone);
 }
 
@@ -213,7 +226,7 @@ export function startOf(ts: number, unit: SpanUnit, timeZone: string): number {
 }
 
 function addUnit(ts: number, unit: SpanUnit, timeZone: string): number {
-  const p = zonedParts(ts, timeZone);
+  const p = dayParts(ts, timeZone);
   switch (unit) {
     case "minute":
       return ts + UNIT_MS.m;

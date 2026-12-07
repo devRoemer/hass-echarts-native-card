@@ -11,7 +11,7 @@ import { lttb } from "../src/pipeline/lttb";
 import { pairPoints } from "../src/pipeline/pair";
 import { parseState, processSeries as processAny, toNumber, type ProcessOptions } from "../src/pipeline/process";
 import { checkShapes, findRefs, replaceRefs } from "../src/refs";
-import { addDuration, effectiveTimeZone, parseCalendarDuration, parseDuration, resolveSpan, startOf } from "../src/time";
+import { addDuration, effectiveTimeZone, nextSpanChange, parseCalendarDuration, parseDuration, resolveSpan, startOf } from "../src/time";
 import type { Point, Sample } from "../src/types";
 
 /** processSeries for [t, y] results (no shape funcs). */
@@ -294,6 +294,12 @@ describe("pipeline", () => {
       [H, 2],
       [3 * H, 2],
     ]);
+  });
+  it("groups a forecast (data beyond now) up to its last point", () => {
+    const ref = { ha_entity: "weather.a", entities: ["weather.a"] as string[], combine: "sum", source: "service", period: "hour", fill: "null", reduce: "last", group: { every: "1d", func: "max" } } as const;
+    const hourly: Sample[] = Array.from({ length: 72 }, (_, i) => [i * H, i]);
+    const out = processSeries(hourly, { ref, start: 0, end: 72 * H, now: H, timeZone: "UTC", maxPoints: 1000, stepData: false });
+    expect(out.map((p) => p[1])).toEqual([23, 47, 71]);
   });
   it("hands transform the time a value is shown at (after offset)", () => {
     const ref = { ha_entity: "sensor.a", entities: ["sensor.a"] as string[], combine: "sum", source: "auto", period: "hour", fill: "null", reduce: "last", offset: "-1d" } as const;
@@ -649,6 +655,19 @@ describe("calendar months and years", () => {
       }
     }
   });
+  it("a midnight skipped by DST (Santiago) starts the day when the clock jumps, the next days at midnight", () => {
+    const tz = "America/Santiago";
+    // 7 Sep 2025: 00:00 jumps to 01:00 (-04 → -03).
+    const jump = Date.parse("2025-09-07T04:00:00Z");
+    const now = Date.parse("2025-09-06T23:30:00-04:00");
+    expect(nextSpanChange({ start: "day" }, now, tz)).toBe(jump);
+    expect(resolveSpan({ start: "day" }, now, tz)).toEqual({ start: Date.parse("2025-09-06T00:00:00-04:00"), end: jump });
+    expect(resolveSpan({ start: "day", offset: "-1d" }, Date.parse("2025-09-08T12:00:00-03:00"), tz).start).toBe(jump);
+    const b = makeBucketer("1d", tz);
+    const starts = [b.start(now)];
+    while (starts.length < 4) starts.push(b.next(starts[starts.length - 1]));
+    expect(starts.map(iso)).toEqual(["2025-09-06T04:00:00.000Z", "2025-09-07T04:00:00.000Z", "2025-09-08T03:00:00.000Z", "2025-09-09T03:00:00.000Z"]);
+  });
   it("day buckets run from local midnight to midnight, 25 hours on the night the clocks go back", () => {
     const b = makeBucketer("1d", "Europe/Berlin");
     // 25 Oct 2026: the clocks go back at 03:00 CEST.
@@ -742,6 +761,12 @@ describe("phase 2 pipeline", () => {
     expect(rows[1].data).toEqual([{ x: "00", y: 3 }]);
     expect(pivotRows(points, "day", "1h", "UTC", "en", true)[0].data[0].x).toBe("12 AM");
     expect(pivotRows([[day + 12 * H, 5]], "week", "1d", "UTC", "en", false)[0].data[0].x).toBe("Fri");
+    // The Sunday the clocks go forward has 23 hours: its middle minus 12 h would be Saturday.
+    const b = makeBucketer("1d", "Europe/Berlin");
+    const sat = b.start(Date.parse("2025-03-29T12:00:00Z"));
+    const sun = b.next(sat);
+    const week = pivotRows([[(sat + sun) / 2, 6], [(sun + b.next(sun)) / 2, 7]], "week", "1d", "Europe/Berlin", "en", false)[0].data;
+    expect(week.slice(-2)).toEqual([{ x: "Sat", y: 6 }, { x: "Sun", y: 7 }]);
   });
 
   it("turns map results into sorted samples", () => {

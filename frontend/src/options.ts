@@ -749,7 +749,8 @@ function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string)
     // Labels that would touch are left out.
     fillPath(x, "axisLabel.hideOverlap", true);
     fillPath(x, "splitLine.show", false);
-    fillPath(x, "axisPointer.label.formatter", (p: { value: number }) => tip.format(p.value - labels.bucket / 2));
+    // The day the bucket starts: half a bucket back would be the day before for a 23-hour day.
+    fillPath(x, "axisPointer.label.formatter", (p: { value: number }) => tip.format(labels.starts.filter((t) => t <= p.value).pop() ?? p.value - labels.bucket / 2));
     return;
   }
   // Like HA: times on short spans, dates at midnight and on long spans; in the HA time zone and 12/24 h setting.

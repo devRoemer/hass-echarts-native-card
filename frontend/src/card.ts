@@ -163,7 +163,13 @@ export class HassEChartsNativeCard extends LitElement {
       Object.assign(this.container.style, { height: "", flex: "" });
       this.onResize();
     }
+    // Not started yet: hass may have come first, and the card may already be on the page (wrappers, tests).
     if (restart) this.startSources();
+    else this.maybeStart();
+    // A new config (e.g. a corrected echarts_url) loads ECharts at once, not after the old retry wait.
+    clearTimeout(this.loadRetryTimer);
+    this.loadRetryTimer = undefined;
+    this.loadRetryDelay = LOAD_RETRY_MIN;
     this.requestUpdate();
   }
 
@@ -360,7 +366,9 @@ export class HassEChartsNativeCard extends LitElement {
     if (typeof this.config.span === "object") {
       // Fixed spans (e.g. today) jump to the next period when the current one ends.
       // Browsers wait at most MAX_TIMEOUT (about 24.8 days; a month or year can be longer): wait in steps.
-      const due = nextSpanChange(this.config.span, Date.now(), tz) + 1000;
+      // Never in the past: a restart that found the same change again would restart at once, over and over.
+      const change = nextSpanChange(this.config.span, Date.now(), tz);
+      const due = (change > Date.now() ? change : Date.now() + 60_000) + 1000;
       const wait = () => {
         const left = due - Date.now();
         this.rangeTimer = window.setTimeout(left > MAX_TIMEOUT ? wait : () => this.restartSources(), Math.min(left, MAX_TIMEOUT));
@@ -455,12 +463,15 @@ export class HassEChartsNativeCard extends LitElement {
     for (const [r, source] of this.sources) {
       const transform = this.transforms.get(r);
       const samples = this.zoom.samples(r, source, pad);
+      // A value reduced from the span (pie slice, markLine at the average) covers what is shown, not the padding
+      // kept for panning.
+      const reduced = r.kind === "scalar" || r.kind === "number";
       data.set(
         r,
         processSeries(samples, {
           ref: source.ref,
-          start: shown.start - pad,
-          end: shown.end + pad,
+          start: reduced ? shown.start : shown.start - pad,
+          end: reduced ? shown.end : shown.end + pad,
           now,
           timeZone: this.timeZone,
           maxPoints: Math.max(100, Math.round((this.width || 500) * 2 * (1 + (2 * pad) / (shown.end - shown.start)))),

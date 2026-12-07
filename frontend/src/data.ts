@@ -109,7 +109,9 @@ export class SeriesSource implements DataSource {
     // Rolling spans end "now", which is already a few ms in the past here; such ranges must stay live. Without live
     // refresh (manual, every 10m) the history up to now is enough: a subscription would stream every change into a
     // feed that nothing draws or trims until the next refresh. Up to the next full minute, so cards share the request.
-    const openEnded = end >= Date.now() - OPEN_END_TOLERANCE;
+    // Open-ended by the range shown: a series shifted back (offset -1d) of a rolling span moves along too, its fetch
+    // end in the past or not.
+    const openEnded = this.range.end >= Date.now() - OPEN_END_TOLERANCE;
     const until = !openEnded ? end : this.live ? undefined : Math.min(end, Math.ceil(Date.now() / 60_000) * 60_000);
     this.feed = acquireHistory(hass, { entityId: this.ref.ha_entity, attribute: this.ref.attribute, start, end: until }, () => this.onFeed(start));
   }

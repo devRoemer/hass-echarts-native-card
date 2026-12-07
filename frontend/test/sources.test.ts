@@ -373,8 +373,15 @@ describe("SeriesSource", () => {
     src.start();
     await flush();
     expect(hass.subs[0].start_time).toBe(new Date(NOW - 25 * H).toISOString());
-    expect(hass.subs[0].end_time).toBe(new Date(NOW - 24 * H).toISOString());
+    // A rolling span: yesterday's line moves along with it, so the subscription stays open.
+    expect(hass.subs[0].end_time).toBeUndefined();
     src.stop();
+    // A past range shifted back ends where it ends.
+    const past = new SeriesSource(() => hass, ref({ offset: "-1d" }), { start: NOW - 48 * H, end: NOW - 24 * H }, true, () => undefined);
+    past.start();
+    await flush();
+    expect(hass.subs[1].end_time).toBe(new Date(NOW - 48 * H).toISOString());
+    past.stop();
   });
 
   it("statistics: polls at the period pace, uses state for meters", async () => {
