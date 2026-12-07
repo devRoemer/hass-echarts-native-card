@@ -806,6 +806,11 @@ describe("EVAL and shape checks", () => {
     const g = (func: string) => ({ ha_entity: "sensor.a", group: { every: "1h", func } });
     expect(() => check({ series: [{ type: "heatmap", data: g("avg") }] })).toThrow(/heatmaps need pivot/);
     expect(() => check({ series: [{ data: { ...g("avg"), pivot: "day" } }] })).toThrow(/pivot: needs series type heatmap/);
+    // A heatmap is a chart of its own: no line over time, no second heatmap next to it.
+    const heat = { type: "heatmap", data: { ...g("avg"), pivot: "day" } };
+    expect(() => check({ series: [heat] })).not.toThrow();
+    expect(() => check({ series: [heat, { data: g("avg") }] })).toThrow(/heatmap is a chart of its own/);
+    expect(() => check({ series: [heat, heat] })).toThrow(/heatmap is a chart of its own/);
     expect(() => check({ series: [{ type: "gauge", data: g("avg") }] })).toThrow(/gauge shows values: put a reference per item/);
     expect(() => check({ series: [{ type: "candlestick", data: g("range") }] })).toThrow(/candlestick needs group: {every: …, func: ohlc}/);
     expect(() => check({ series: [{ type: "line", data: g("box") }] })).toThrow(/box needs series type boxplot/);

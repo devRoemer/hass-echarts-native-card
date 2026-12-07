@@ -12,7 +12,7 @@ import type { HomeAssistant } from "./types";
  * "Draw as" for one time series. Lines with a style of their own (area, step, smooth) are kinds of their own; box
  * plots and candlesticks get the grouping that makes their shape. Stacking is a switch of its own (STACK_KINDS).
  */
-const SERIES_KINDS = ["line", "area", "step", "smooth", "bar", "scatter", "boxplot", "candlestick"];
+const SERIES_KINDS = ["line", "area", "step", "smooth", "bar", "scatter", "custom", "boxplot", "candlestick", "heatmap"];
 /** Kinds that can be stacked on the other series with the same stack (stacked areas, stacked bars). */
 const STACK_KINDS = ["line", "area", "step", "smooth", "bar"];
 /** The stack the switch puts a series on. */
@@ -20,7 +20,11 @@ const STACK = "total";
 /** "Draw as" that turns the whole chart into a chart of values: every row becomes a slice, a needle, a stage. */
 const CHART_KINDS = ["pie", "donut", "gauge", "funnel"];
 /** The grouping a series kind needs for its shape (one box or candle per day unless set). */
-const SHAPE_FUNCS: Record<string, string> = { boxplot: "box", candlestick: "ohlc" };
+const SHAPE_FUNCS: Record<string, string> = { boxplot: "box", candlestick: "ohlc", custom: "range" };
+/** The interval a shape gets when it has none: a band of hours, a box or candle per day. */
+const SHAPE_EVERY: Record<string, string> = { boxplot: "1d", candlestick: "1d", custom: "1h" };
+/** Palette of ECharts 6: the colors series (and slices) get by position when neither they nor echarts.color set one. */
+const ECHARTS_PALETTE = ["#5070dd", "#b6d634", "#505372", "#ff994d", "#0ca8df", "#ffd10a", "#fb628b", "#785db0", "#3fbe95"];
 /** A donut: a pie with a hole. */
 const DONUT_RADIUS = ["40%", "70%"];
 /** Series types that take x values of their own (data.x): the card's check. */
@@ -56,7 +60,7 @@ export function seriesKind(entry: Record<string, any>): string {
  * a box plot or candlestick), and what makes the new one comes. A stack stays where the new kind can be stacked.
  */
 export function withKind(entry: Record<string, any>, kind: string): Record<string, any> {
-  const type = { area: "line", step: "line", smooth: "line" }[kind] ?? kind;
+  const type = ({ area: "line", step: "line", smooth: "line" } as Record<string, string>)[kind] ?? kind;
   const out: Record<string, any> = { ...entry, type };
   for (const [k, key] of [["area", "areaStyle"], ["step", "step"], ["smooth", "smooth"]] as const) {
     if (kind !== k) delete out[key];
@@ -75,7 +79,12 @@ export function withKind(entry: Record<string, any>, kind: string): Record<strin
   const data = out.data;
   if (isRef(data)) {
     const func = data.group?.func;
-    if (SHAPE_FUNCS[kind]) out.data = { ...data, group: { ...(data.group ?? {}), every: data.group?.every ?? "1d", func: SHAPE_FUNCS[kind] } };
+    if (SHAPE_FUNCS[kind]) out.data = { ...data, group: { ...(data.group ?? {}), every: data.group?.every ?? SHAPE_EVERY[kind], func: SHAPE_FUNCS[kind] } };
+    else if (kind === "heatmap") {
+      // A row per day, a column per hour (a value function of one number stays).
+      const keep = func && func !== "raw" && !SHAPE_GROUP_FUNCS.includes(func);
+      out.data = { ...data, pivot: data.pivot ?? "day", group: { every: data.pivot ? data.group?.every ?? "1h" : "1h", func: keep ? func : "avg" } };
+    }
     else if (func && SHAPE_GROUP_FUNCS.includes(func)) {
       // Back to one value per point: the shape's grouping goes, its interval stays as an average.
       out.data = { ...data, group: { every: data.group.every, func: "avg" } };
@@ -173,7 +182,8 @@ export function gaugeScale(states: ({ state: string; attributes?: Record<string,
  */
 export function toTimeSeries(series: Record<string, any>[], kind: string): Record<string, any>[] {
   const [first, ...rest] = series;
-  const items: unknown[] = Array.isArray(first?.data) ? first.data : [];
+  // A single item (data: {ha_entity}) counts as a list of one, as the rows show it.
+  const items: unknown[] = Array.isArray(first?.data) ? first.data : first?.data && typeof first.data === "object" ? [first.data] : [];
   const out = items.filter((item: any) => isRef(item) || isRef(item?.value)).map((item: any) => {
     const ref = isRef(item) ? item : item.value;
     const { reduce: _reduce, ...data } = ref;
@@ -230,7 +240,8 @@ const MDI_ARROW_DOWN = "M11,4H13V16L18.5,10.5L19.92,11.92L12,19.84L4.08,11.92L5.
  * chart of values has one kind above its rows) and color in one line, stacking where the kind can stack, then its data.
  */
 function seriesSchema(typeOptions: { value: string; label: string }[] | undefined, stack: boolean, data: Record<string, unknown>[] = [], yamlName = false) {
-  const entity = { name: "entity", required: true, selector: { entity: { multiple: true } } };
+  // Not required: the field for one more entity would carry the star too; a cleared field keeps the entity.
+  const entity = { name: "entity", selector: { entity: { multiple: true } } };
   const name = { name: "name", selector: { text: {} }, ...(yamlName ? { disabled: true } : {}) };
   const color = { name: "color", selector: { color_rgb: {} } };
   const type = typeOptions ? [{ name: "type", selector: { select: { mode: "dropdown", options: typeOptions } } }] : [];
@@ -361,6 +372,10 @@ export function applyDataValues(
     // Period and statistic apply to statistics, also to the older part of automatic.
     if (after.source === "history") {
       delete out.period;
+      delete out.stat;
+    } else if (after.source !== "statistics" && (out.stat === "change" || out.stat === "sum")) {
+      // Automatic shows the states (a meter's reading), its older part from statistics: changes or sums per period
+      // there would not fit the recent part.
       delete out.stat;
     }
   }
@@ -671,7 +686,8 @@ export class HassEChartsNativeCardEditor extends LitElement {
   private get commonKind(): string {
     const kinds = new Set(this.series.filter((s) => s && typeof s === "object").map(seriesKind));
     const [kind] = kinds;
-    return kinds.size === 1 && SERIES_KINDS.includes(kind) ? kind : "line";
+    // One heatmap per chart: a series added to one is a line.
+    return kinds.size === 1 && SERIES_KINDS.includes(kind) && kind !== "heatmap" ? kind : "line";
   }
 
   /** The stack all stacked series share; undefined when none is stacked, or they are on different stacks. */
@@ -916,6 +932,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
     const data = { entity: entities, name, ...(this.items ? {} : { type: kind }), ...(stack ? { stack: row.entry.stack !== undefined } : {}), ...(color ? { color } : {}), ...formValues(this.hass, values, this._config.defaults ?? {}) };
     const helper = (field: string): string | undefined => {
       if (field === "color") return otherColor;
+      if (field === "entity") return localize(this.hass, this.items ? "value.entity.helper" : "series.entity.helper");
       if (field === "name" && yamlName) return localize(this.hass, "span.yaml");
       if (field === "source" && values.attribute) return localize(this.hass, "data.source.attribute");
       if (field === "group_every" && values.group_func === "range" && isShape(values)) return localize(this.hass, "data.group_every.range_helper");
@@ -943,7 +960,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
       .secondary=${secondary}
       @expanded-changed=${(ev: CustomEvent) => this.toggled(row.index, ev)}
     >
-      ${color ? html`<span slot="leading-icon" class="dot" style="background: ${rgbToHex(color)}"></span>` : nothing}
+      <span slot="leading-icon" class="dot" style="background: ${this.rowColor(row, color)}"></span>
       <div slot="icons">${this.rowButtons(row.index)}</div>
       <div class="body">
         <ha-form
@@ -959,6 +976,19 @@ export class HassEChartsNativeCardEditor extends LitElement {
           : nothing}
       </div>
     </ha-expansion-panel>`;
+  }
+
+  /**
+   * The color a row is drawn in, for the dot in its header: its own (also var() or a name, which CSS can show), else
+   * the palette color ECharts gives it by position (echarts.color, or ECharts' own).
+   */
+  private rowColor(row: SeriesRow, picked: number[] | undefined): string {
+    if (picked) return rgbToHex(picked);
+    const own = row.entry.itemStyle?.color ?? row.entry.color;
+    if (typeof own === "string" && !own.startsWith("EVAL:")) return own;
+    const set = this._config.echarts?.color;
+    const palette = Array.isArray(set) && set.length && set.every((c) => typeof c === "string") ? (set as string[]) : ECHARTS_PALETTE;
+    return palette[row.index % palette.length];
   }
 
   /** Remembers which rows are open, so they stay open while their fields change the config. */
@@ -1050,13 +1080,22 @@ export class HassEChartsNativeCardEditor extends LitElement {
     if (color) entry.itemStyle = { ...(entry.itemStyle ?? {}), color };
     if (nameChanged && value.name) entry.name = value.name;
     else if (nameChanged) delete entry.name;
-    if (value.type && value.type !== seriesKind(row.entry)) entry = withKind(entry, value.type);
+    const oldKind = seriesKind(row.entry);
+    if (value.type && value.type !== oldKind) entry = withKind(entry, value.type);
+    // A heatmap has axes of its own (days and hours as categories): axes set for a time axis would not fit it, and
+    // its axes and color scale would not fit a chart over time.
+    const axesGo = value.type !== undefined && value.type !== oldKind && (value.type === "heatmap" || oldKind === "heatmap");
     // Stacking on: the stack of the other stacked series (stacked bars, stacked areas); off: on its own.
     if ("stack" in value && Boolean(value.stack) !== (row.entry.stack !== undefined)) {
       if (value.stack) entry.stack = this.sharedStack ?? STACK;
       else delete entry.stack;
     }
-    this.setRows(this.series.map((s, i) => (i === row.index ? entry : s)));
+    const series = this.series.map((s, i) => (i === row.index ? entry : s));
+    if (axesGo) {
+      const echarts: Record<string, any> = { ...(this._config.echarts ?? {}), series };
+      withoutAxes(echarts);
+      this.setOptions(echarts);
+    } else this.setRows(series);
   }
 
   /**

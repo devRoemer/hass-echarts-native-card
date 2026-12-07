@@ -28,9 +28,18 @@ function autoDigits(value: number): Intl.NumberFormatOptions {
   return { maximumSignificantDigits: 2 };
 }
 
-export function formatNumber(hass: HomeAssistant, value: number, precision?: number): string {
+/**
+ * `axis`: a label of a value axis. Without a display precision its ticks (1013.2, 1013.4 …) keep up to two decimals,
+ * or neighbouring labels of large values would read the same ("1,013").
+ */
+export function formatNumber(hass: HomeAssistant, value: number, precision?: number, axis = false): string {
   const locale = numberLocale(hass);
-  const digits = precision !== undefined ? { minimumFractionDigits: precision, maximumFractionDigits: precision } : autoDigits(value);
+  const digits =
+    precision !== undefined
+      ? { minimumFractionDigits: precision, maximumFractionDigits: precision }
+      : axis
+        ? { maximumFractionDigits: 2 }
+        : autoDigits(value);
   const key = `${locale}|${JSON.stringify(digits)}`;
   let fmt = numberFormats.get(key);
   if (!fmt) {
@@ -49,10 +58,10 @@ export const unitOf = (stateObj: HassEntity | undefined, attribute?: string): st
   attribute === undefined ? stateObj?.attributes?.unit_of_measurement : undefined;
 
 /** A value with unit, e.g. "21.5 °C". */
-export function formatValue(hass: HomeAssistant, value: number | null | undefined, entityId: string, attribute?: string): string {
+export function formatValue(hass: HomeAssistant, value: number | null | undefined, entityId: string, attribute?: string, axis = false): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "–";
   const unit = unitOf(hass.states[entityId], attribute);
-  const text = formatNumber(hass, value, precisionOf(hass, entityId));
+  const text = formatNumber(hass, value, precisionOf(hass, entityId), axis);
   return unit ? `${text} ${unit}` : text;
 }
 

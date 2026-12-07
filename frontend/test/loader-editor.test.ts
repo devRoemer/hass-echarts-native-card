@@ -6,6 +6,7 @@ import { localize } from "../src/localize";
 import { GestureGuard } from "../src/actions";
 import { applyDataValues, dataValues, gaugeScale, hexToRgb, keyOf, seriesKind, spanValue, toTimeSeries, toValueChart, withKind, withoutAxes } from "../src/editor";
 import { validateConfig } from "../src/config";
+import { checkShapes, findRefs } from "../src/refs";
 
 /** Scripts the loader adds; not inserted, so happy-dom does not fetch them. Tests fire load/error themselves. */
 let scripts: HTMLScriptElement[] = [];
@@ -263,7 +264,7 @@ describe("editor", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].querySelector("ha-form").data).toMatchObject({ entity: ["sensor.a"], name: "Old", type: "line", stack: false, group_every: "Every 1h", group_func: "avg" });
     const typeField = rows[0].querySelector("ha-form").schema[1].schema[1];
-    expect(typeField.selector.select.options.map((o: any) => o.value)).toEqual(["line", "area", "step", "smooth", "bar", "scatter", "boxplot", "candlestick", "pie", "donut", "gauge", "funnel"]);
+    expect(typeField.selector.select.options.map((o: any) => o.value)).toEqual(["line", "area", "step", "smooth", "bar", "scatter", "custom", "boxplot", "candlestick", "heatmap", "pie", "donut", "gauge", "funnel"]);
     expect(rows[1].textContent).toContain("edit it in YAML");
     const yaml = el.shadowRoot.querySelector("ha-yaml-editor");
     yaml.setValue = vi.fn();
@@ -298,8 +299,13 @@ describe("editor", () => {
     expect(withKind({ data: { ...data, group: { every: "1h", func: "max" } } }, "candlestick").data.group).toEqual({ every: "1h", func: "ohlc" });
     // Back to one value per point: the interval stays, as an average.
     expect(withKind(box, "line")).toEqual({ type: "line", data: { ...data, group: { every: "1d", func: "avg" } } });
-    for (const kind of ["step", "smooth", "boxplot", "candlestick"]) {
-      expect(() => validateConfig({ type: "x", echarts: { series: [withKind({ data }, kind)] } }), kind).not.toThrow();
+    // A min-max band of hours; a heatmap of days and hours, keeping a value function of one number.
+    expect(withKind({ data }, "custom")).toEqual({ type: "custom", data: { ...data, group: { every: "1h", func: "range" } } });
+    expect(withKind({ data: { ...data, group: { every: "1h", func: "max" } } }, "heatmap")).toEqual({ type: "heatmap", data: { ...data, pivot: "day", group: { every: "1h", func: "max" } } });
+    expect(withKind(box, "heatmap").data).toEqual({ ...data, pivot: "day", group: { every: "1h", func: "avg" } });
+    for (const kind of ["step", "smooth", "custom", "boxplot", "candlestick", "heatmap"]) {
+      const config = validateConfig({ type: "x", echarts: { series: [withKind({ data }, kind)] } });
+      expect(() => checkShapes(config.echarts, findRefs(config.echarts, {})), kind).not.toThrow();
     }
   });
 
@@ -463,6 +469,8 @@ describe("editor", () => {
     // A slice with a fixed value has no history: it does not become a series of nothing.
     const fixed = [{ type: "pie", data: [{ value: 5, name: "static" }, { ha_entity: "sensor.a" }] }];
     expect(toTimeSeries(fixed, "line")).toEqual([{ type: "line", data: { ha_entity: "sensor.a" } }]);
+    // A single item (data: {ha_entity}) is a list of one: its entity stays.
+    expect(toTimeSeries([{ type: "gauge", data: { ha_entity: "sensor.a" } }], "line")).toEqual([{ type: "line", data: { ha_entity: "sensor.a" } }]);
     // A heatmap's color scale would recolor the slices.
     const echarts = { visualMap: { min: 0, max: 10 }, series: [] };
     withoutAxes(echarts);
@@ -520,7 +528,7 @@ describe("editor", () => {
     const { el, events } = await editor({ type: "x", echarts: { series: [{ type: "pie", radius: ["40%", "65%"], data: [{ ha_entity: ["sensor.a", "sensor.b"], combine: "sum" }] }] } });
     const form = el.shadowRoot.querySelector(".row ha-form");
     expect(form.schema.slice(0, 2)).toEqual([
-      { name: "entity", required: true, selector: { entity: { multiple: true } } },
+      { name: "entity", selector: { entity: { multiple: true } } },
       {
         type: "grid",
         name: "",
@@ -562,7 +570,8 @@ describe("editor", () => {
       ["Power B", "sensor.b · Line", false],
     ]);
     expect(panels()[0].querySelector(".dot").getAttribute("style")).toContain("#ff0000");
-    expect(panels()[1].querySelector(".dot")).toBeNull();
+    // Without a color of its own: the palette color ECharts gives the second series.
+    expect(panels()[1].querySelector(".dot").getAttribute("style")).toContain("#b6d634");
     // A new series opens; removing one above moves the open state with its row.
     el.addRow("sensor.c");
     el.setConfig(events.at(-1));
@@ -600,8 +609,10 @@ describe("editor", () => {
       "Glatte Linie",
       "Balken",
       "Punkte",
+      "Min-Max-Band",
       "Boxplot",
       "Kerzen",
+      "Heatmap",
       "Kreis (ganzes Diagramm)",
       "Ring (ganzes Diagramm)",
       "Tacho (ganzes Diagramm)",
@@ -761,6 +772,11 @@ describe("editor", () => {
     const hourly = { ha_entity: "sensor.a", group: { every: "1h", func: "max" } };
     expect(applyDataValues(hourly, dataValues(hourly, true), { ...dataValues(hourly, true), group_every: "raw" }).group).toEqual({ func: "raw" });
     expect(applyDataValues(ref, shown, { ...shown, group_every: "" }).group).toBeUndefined();
+    // Statistics of changes to automatic: the change goes (automatic shows the reading), the period stays.
+    const daily = { ha_entity: "sensor.meter", source: "statistics", period: "day", stat: "change" };
+    expect(applyDataValues(daily, dataValues(daily, true), { ...dataValues(daily, true), source: "auto" })).toEqual({ ha_entity: "sensor.meter", period: "day" });
+    const means = { ha_entity: "sensor.t", source: "statistics", period: "day", stat: "max" };
+    expect(applyDataValues(means, dataValues(means, true), { ...dataValues(means, true), source: "auto" })).toEqual({ ha_entity: "sensor.t", period: "day", stat: "max" });
     // A box plot keeps an interval: clearing the field or "every value" leaves the one it has.
     const box = { ha_entity: "sensor.a", group: { every: "1d", func: "box" } };
     expect(applyDataValues(box, dataValues(box, true), { ...dataValues(box, true), group_every: "" })).toEqual(box);

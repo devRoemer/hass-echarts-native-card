@@ -121,6 +121,11 @@ export function checkShapes(echarts: Record<string, any>, refs: FoundRef[]): voi
   if (paired && refs.some(isTimeSeries)) {
     throw new ConfigError(`${formatPath(paired.path)}.x`, "a chart with x values cannot also show time series; give every series an x, or none");
   }
+  // A heatmap's axes are its days and hours (categories): a line or bars over time would not be drawn on them.
+  const pivoted = refs.filter((r) => r.kind === "series" && r.ref.pivot);
+  if (pivoted.length && (pivoted.length > 1 || refs.some((r) => isTimeSeries(r) || r.xRef))) {
+    throw new ConfigError(formatPath(pivoted[0].path), "a heatmap is a chart of its own: it cannot share the chart with other time series or heatmaps");
+  }
   for (const r of refs) {
     if (r.kind !== "series") continue;
     const type = seriesType(echarts.series?.[r.seriesIndex!]);
