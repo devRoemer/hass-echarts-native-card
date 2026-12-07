@@ -76,10 +76,51 @@ const STARTER: CardConfig = {
 };
 
 function defaultDashboard(): Section[] {
+  // Every example exactly once; together they show every type of the editor's "Draw as" (and heatmap and range band).
+  const cards = (...names: string[]) => names.map((name) => example(name));
   return [
-    { title: "Climate", cards: [structuredClone(STARTER), example("temperature-with-setpoint"), example("heat-pump-flow-return"), example("temperature-humidity-zoom")] },
-    { title: "Energy", cards: [example("mini-graph"), example("energy-per-hour"), example("pv-strings-combined"), example("donut-current-values")] },
-    { title: "Insights", cards: [example("power-heatmap"), example("cop-over-outdoor-temperature"), example("weather-forecast")] },
+    {
+      title: "Climate",
+      cards: [
+        structuredClone(STARTER), // line
+        ...cards(
+          "temperature-with-setpoint", // area
+          "heat-pump-flow-return",
+          "temperature-humidity-zoom",
+          "room-temperatures-radar", // radar
+          "humidity-gauge", // gauge
+          "temperature-per-day-boxplot", // box plot
+          "temperature-candlesticks", // candlesticks
+          "min-max-band", // range band
+        ),
+      ],
+    },
+    {
+      title: "Energy",
+      cards: cards(
+        "mini-graph", // smooth line
+        "energy-per-hour", // bars
+        "pv-strings-stacked", // stacked bars
+        "pv-strings-combined",
+        "electricity-price-steps", // steps
+        "electricity-prices",
+        "donut-current-values", // donut
+        "pv-share-pie", // pie
+        "power-flow-sankey", // sankey
+        "device-power-treemap", // treemap
+      ),
+    },
+    {
+      title: "Insights",
+      cards: cards(
+        "power-heatmap", // heatmap
+        "cop-over-outdoor-temperature", // points
+        "weather-forecast",
+        "month-of-statistics",
+        "monthly-columns",
+        "cpu-load-funnel", // funnel
+      ),
+    },
   ];
 }
 

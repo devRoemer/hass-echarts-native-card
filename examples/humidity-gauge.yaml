@@ -1,0 +1,11 @@
+# The current humidity as a gauge from 0 to 100 %.
+type: custom:hass-echarts-native-card
+echarts:
+  series:
+    - type: gauge
+      min: 0
+      max: 100
+      data:
+        - value:
+            ha_entity: sensor.humidity
+          name: Humidity

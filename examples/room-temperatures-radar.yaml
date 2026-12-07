@@ -1,0 +1,44 @@
+# The temperature of every room as a radar: now, and the average of the last 24 hours (reduce: avg) as a second shape.
+type: custom:hass-echarts-native-card
+span: 24h
+echarts:
+  radar:
+    indicator:
+      - name: Kitchen
+        min: 15
+        max: 25
+      - name: Bedroom
+        min: 15
+        max: 25
+      - name: Bathroom
+        min: 15
+        max: 25
+      - name: Office
+        min: 15
+        max: 25
+      - name: Kids room
+        min: 15
+        max: 25
+  series:
+    - type: radar
+      data:
+        - name: Now
+          value:
+            - ha_entity: sensor.temperature_kitchen
+            - ha_entity: sensor.temperature_bedroom
+            - ha_entity: sensor.temperature_bathroom
+            - ha_entity: sensor.temperature_office
+            - ha_entity: sensor.temperature_kids_room
+        - name: Average 24h
+          areaStyle: {}
+          value:
+            - ha_entity: sensor.temperature_kitchen
+              reduce: avg
+            - ha_entity: sensor.temperature_bedroom
+              reduce: avg
+            - ha_entity: sensor.temperature_bathroom
+              reduce: avg
+            - ha_entity: sensor.temperature_office
+              reduce: avg
+            - ha_entity: sensor.temperature_kids_room
+              reduce: avg

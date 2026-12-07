@@ -1,0 +1,11 @@
+# The electricity price over the last 24 hours as a step line: it holds each hourly price until the next one, like the price itself.
+type: custom:hass-echarts-native-card
+span: 24h
+echarts:
+  series:
+    - name: Price
+      type: line
+      step: end
+      areaStyle: {}
+      data:
+        ha_entity: sensor.electricity_price

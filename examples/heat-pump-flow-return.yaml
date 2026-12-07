@@ -21,8 +21,8 @@ echarts:
     outerBoundsMode: same
     outerBoundsContain: axisLabel
   yAxis:
-    - min: 15
-      max: 55
+    - min: 10
+      max: 60
       splitLine:
         show: false
     - show: false

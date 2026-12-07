@@ -137,7 +137,7 @@ export const FIXTURES: Fixture[] = [
           { name: "Spread", type: "bar", yAxisIndex: 1, barWidth: 20, itemStyle: { color: "green" }, data: s("sensor.heat_pump_spread", { fill: "last", group: { every: "2h", func: "median" } }) },
         ],
         yAxis: [
-          { min: 15, max: 55 },
+          { min: 10, max: 60 },
           { show: false, min: 0, max: 10 },
         ],
         legend: {

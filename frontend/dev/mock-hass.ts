@@ -24,6 +24,8 @@ export interface MockEntity {
 
 const wave = (t: number, period: number, phase = 0) => Math.sin(((t + phase) / period) * 2 * Math.PI);
 const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
+/** UTC hour of day (0 … 24). */
+const hourOf = (t: number) => (((t % D) + D) % D) / H;
 const EPOCH = Date.UTC(2026, 0, 1);
 
 const dailyCop = (day: number) => round(2.4 + 1.6 * Math.abs(Math.sin(day * 1.7)), 2);
@@ -205,6 +207,47 @@ export const ENTITIES: Record<string, MockEntity> = {
     every: H,
     attrs: { friendly_name: "Home", temperature: 4, temperature_unit: "°C" },
   },
+  // Power of single devices (treemap and sankey examples), by the UTC hour of day.
+  ...Object.fromEntries(
+    (
+      [
+        ["heat_pump", "Heat pump", (t: number) => Math.round(500 + 500 * Math.max(0, wave(t, D, -2 * H)))],
+        ["fridge", "Fridge", (t: number) => (Math.floor(t / (40 * MIN)) % 2 ? 110 : 4)],
+        ["washer", "Washing machine", (t: number) => (hourOf(t) >= 8 && hourOf(t) < 10 ? 850 : 0)],
+        ["lights", "Lights", (t: number) => (hourOf(t) >= 15 && hourOf(t) < 22 ? 180 : hourOf(t) >= 5 && hourOf(t) < 7 ? 120 : 8)],
+        ["tv", "TV", (t: number) => (hourOf(t) >= 17 && hourOf(t) < 21 ? 110 : 1)],
+        ["office", "Office", (t: number) => (hourOf(t) >= 7 && hourOf(t) < 16 ? 240 : 25)],
+      ] as const
+    ).map(([id, name, gen]) => [
+      `sensor.power_${id}`,
+      {
+        gen,
+        every: MIN,
+        attrs: { friendly_name: name, unit_of_measurement: "W", state_class: "measurement", device_class: "power" },
+        precision: 0,
+      } satisfies MockEntity,
+    ]),
+  ),
+  // Room temperatures (radar example): each room a little warmer or cooler, following the day.
+  ...Object.fromEntries(
+    (
+      [
+        ["kitchen", "Kitchen", 21.5, 0],
+        ["bedroom", "Bedroom", 18.5, 2],
+        ["bathroom", "Bathroom", 23, 4],
+        ["office", "Office", 21, 6],
+        ["kids_room", "Kids room", 20.5, 8],
+      ] as const
+    ).map(([id, name, base, phase]) => [
+      `sensor.temperature_${id}`,
+      {
+        gen: (t: number) => round(base + 1.2 * wave(t, D, -phase * H) + 0.2 * wave(t, 50 * MIN), 1),
+        every: 5 * MIN,
+        attrs: { friendly_name: name, unit_of_measurement: "°C", state_class: "measurement", device_class: "temperature" },
+        precision: 1,
+      } satisfies MockEntity,
+    ]),
+  ),
   ...Object.fromEntries(
     [1, 2, 3, 4, 5].map((n) => [
       `sensor.cpu_${n}`,

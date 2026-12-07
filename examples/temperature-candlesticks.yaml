@@ -1,0 +1,20 @@
+# The outdoor temperature per day as candlesticks over two weeks: the box from the first to the last value of the day (orange when it got warmer, blue when colder), the line from the minimum to the maximum.
+type: custom:hass-echarts-native-card
+span:
+  start: day
+  offset: -13d
+  duration: 14d
+echarts:
+  series:
+    - name: Outdoor
+      type: candlestick
+      itemStyle:
+        color: "#ef6c00"
+        borderColor: "#ef6c00"
+        color0: "#1e88e5"
+        borderColor0: "#1e88e5"
+      data:
+        ha_entity: sensor.heat_pump_outdoor_temperature
+        group:
+          every: 1d
+          func: ohlc
