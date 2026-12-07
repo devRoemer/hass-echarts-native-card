@@ -12,6 +12,7 @@ import { pairPoints } from "../src/pipeline/pair";
 import { parseState, processSeries as processAny, toNumber, type ProcessOptions } from "../src/pipeline/process";
 import { checkShapes, findRefs, replaceRefs } from "../src/refs";
 import { addDuration, effectiveTimeZone, nextSpanChange, parseCalendarDuration, parseDuration, resolveSpan, startOf } from "../src/time";
+import { formatAxisTime } from "../src/format";
 import type { Point, Sample } from "../src/types";
 
 /** processSeries for [t, y] results (no shape funcs). */
@@ -667,6 +668,42 @@ describe("calendar months and years", () => {
     const starts = [b.start(now)];
     while (starts.length < 4) starts.push(b.next(starts[starts.length - 1]));
     expect(starts.map(iso)).toEqual(["2025-09-06T04:00:00.000Z", "2025-09-07T04:00:00.000Z", "2025-09-08T03:00:00.000Z", "2025-09-09T03:00:00.000Z"]);
+  });
+  it("2-hour runs on the night the clocks go back: both runs of 02:00 fall into the 02:00 run", () => {
+    const b = makeBucketer("2h", "Europe/Berlin");
+    // 25 Oct 2026: 02:00–03:00 runs twice, first in CEST (00:00Z), then in CET (01:00Z).
+    const first = Date.parse("2026-10-25T00:30:00Z");
+    const second = Date.parse("2026-10-25T01:30:00Z");
+    expect(iso(b.start(first))).toBe("2026-10-25T00:00:00.000Z");
+    expect(iso(b.start(second))).toBe("2026-10-25T00:00:00.000Z");
+    // 00:00 CEST to the first 02:00 is 2 hours; the 02:00 run lasts until 04:00 CET (3 hours).
+    expect(iso(b.start(Date.parse("2026-10-24T23:30:00Z")))).toBe("2026-10-24T22:00:00.000Z");
+    expect(iso(b.next(Date.parse("2026-10-24T22:00:00Z")))).toBe("2026-10-25T00:00:00.000Z");
+    expect(iso(b.next(Date.parse("2026-10-25T00:00:00Z")))).toBe("2026-10-25T03:00:00.000Z");
+  });
+  it("spans from an hour: 24h is 24 hours, also over a DST change", () => {
+    const tz = "Europe/Berlin";
+    // 25 Oct 2026 10:20 CET, the day with 25 hours.
+    const now = Date.parse("2026-10-25T09:20:00Z");
+    const r = resolveSpan({ start: "hour", offset: "-23h", duration: "24h" }, now, tz);
+    expect(r.end - r.start).toBe(24 * H);
+    expect(iso(r.end)).toBe("2026-10-25T10:00:00.000Z");
+    // From a midnight, 1d is still a calendar day (25 hours here).
+    const day = resolveSpan({ start: "day", duration: "1d" }, now, tz);
+    expect(day.end - day.start).toBe(25 * H);
+  });
+  it("where DST skips midnight (Santiago), 01:30 is not read as the day's midnight", () => {
+    const tz = "America/Santiago";
+    // 7 Sep 2025: 00:00 jumps to 01:00 (-04 → -03); 01:30 that day.
+    const now = Date.parse("2025-09-07T01:30:00-03:00");
+    // A month back keeps the wall-clock time; only day-aligned spans count the day's first instant as midnight.
+    expect(resolveSpan("1mo", now, tz).start).toBe(Date.parse("2025-08-07T01:30:00-04:00"));
+    expect(resolveSpan({ start: "hour", offset: "-1mo" }, now, tz).start).toBe(Date.parse("2025-08-07T01:00:00-04:00"));
+    expect(resolveSpan({ start: "day", offset: "-1mo" }, now, tz).start).toBe(Date.parse("2025-08-07T00:00:00-04:00"));
+    // The first instant of that day is labelled as a date, like a midnight.
+    const jump = Date.parse("2025-09-07T01:00:00-03:00");
+    expect(formatAxisTime("en", tz, jump, 24 * H)).toBe("Sep 7");
+    expect(formatAxisTime("en", tz, jump + H, 24 * H)).toBe("02:00");
   });
   it("day buckets run from local midnight to midnight, 25 hours on the night the clocks go back", () => {
     const b = makeBucketer("1d", "Europe/Berlin");

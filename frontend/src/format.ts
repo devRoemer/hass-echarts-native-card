@@ -1,6 +1,6 @@
 // Number, state and time formatting the way HA shows them.
 
-import { tzOffset } from "./time";
+import { zonedParts } from "./time";
 import type { HassEntity, HomeAssistant } from "./types";
 
 const numberFormats = new Map<string, Intl.NumberFormat>();
@@ -103,8 +103,9 @@ export function uses12Hour(hass: HomeAssistant): boolean {
  * midnight and on spans up to 90 days, month and year beyond.
  */
 export function formatAxisTime(locale: string, timeZone: string, ts: number, rangeMs: number, hour12 = false): string {
-  // Numerically: many languages write midnight as "0" or with their own digits.
-  const midnight = (((ts + tzOffset(ts, timeZone)) % 86_400_000) + 86_400_000) % 86_400_000 === 0;
+  // Numerically: many languages write midnight as "0" or with their own digits. The first instant of a day, also where
+  // DST skips midnight and the day starts at 01:00.
+  const midnight = zonedParts(ts, timeZone).day !== zonedParts(ts - 1000, timeZone).day;
   if (rangeMs <= 2 * 86_400_000 && !midnight) return timeFormat(locale, timeZone, { hour: "2-digit", minute: "2-digit", hour12 }).format(ts);
   if (rangeMs <= 90 * 86_400_000) return timeFormat(locale, timeZone, { day: "numeric", month: "short" }).format(ts);
   return timeFormat(locale, timeZone, { month: "short", year: "numeric" }).format(ts);

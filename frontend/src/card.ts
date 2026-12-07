@@ -14,7 +14,7 @@ import { effectiveTimeZone, nextSpanChange, parseDuration, resolveSpan, type Ran
 import type { HomeAssistant, SeriesPoint } from "./types";
 import { ZoomWindow } from "./zoom";
 
-export const CARD_VERSION = "1.4.0";
+export const CARD_VERSION = "1.5.0";
 export const CARD_TAG = "hass-echarts-native-card";
 
 const DEFAULT_HEIGHT = 280;

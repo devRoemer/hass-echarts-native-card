@@ -358,6 +358,27 @@ describe("SeriesSource", () => {
     src.stop();
   });
 
+  it("without live refresh a rolling span ends at the next full minute, so cards share the request", async () => {
+    vi.setSystemTime(NOW + 1234);
+    const hass = fakeHass({ "sensor.a": {} });
+    const src = new SeriesSource(() => hass, ref({}), { start: NOW - H, end: NOW + 1230 }, false, () => undefined);
+    src.start();
+    await flush();
+    expect(hass.subs[0].end_time).toBe(new Date(NOW + 60_000).toISOString());
+    src.stop();
+  });
+
+  it("a series shifted back on a span ending later (today vs. yesterday) ends where its window ends", async () => {
+    const hass = fakeHass({ "sensor.a": {} });
+    const today = { start: NOW - 12 * H, end: NOW + 12 * H };
+    const src = new SeriesSource(() => hass, ref({ offset: "-1d" }), today, true, () => undefined);
+    src.start();
+    await flush();
+    // Yesterday's window is over: no stream of today's changes that would only be shifted into tomorrow.
+    expect(hass.subs[0].end_time).toBe(new Date(NOW - 12 * H).toISOString());
+    src.stop();
+  });
+
   it("past ranges request an end time", async () => {
     const hass = fakeHass({ "sensor.a": {} });
     const src = new SeriesSource(() => hass, ref({}), { start: NOW - 48 * H, end: NOW - 24 * H }, true, () => undefined);

@@ -520,6 +520,9 @@ echarts:
         pivot: day
 ```
 
+A heatmap is a chart of its own: its rows and columns replace the time axis, so it can't share the chart with other
+time series or a second heatmap (the card shows an error). Put it in a card of its own.
+
 Combine a band with a line by putting both series in the chart, e.g. `type: custom` with `func: range` and
 `type: line` with `func: avg` (see the [min/max band example](examples/min-max-band.yaml)). A `custom` series with its
 own `renderItem` is drawn by your function instead.

@@ -63,11 +63,14 @@ export function parseCalendarDuration(input: string | number): CalendarDuration 
   return { months: sign * months || 0, ms: sign * ms || 0 };
 }
 
-/** Adds a calendar duration in the zone: months keep the wall-clock time and clamp the day (31 Jan + 1mo = 28/29 Feb). */
-export function addDuration(ts: number, d: CalendarDuration, timeZone: string): number {
+/**
+ * Adds a calendar duration in the zone: months keep the wall-clock time and clamp the day (31 Jan + 1mo = 28/29 Feb).
+ * `aligned`: `ts` is the start of a day (see dayParts).
+ */
+export function addDuration(ts: number, d: CalendarDuration, timeZone: string, aligned = false): number {
   let t = ts;
   if (d.months) {
-    const p = dayParts(ts, timeZone);
+    const p = dayParts(ts, timeZone, aligned);
     const target = p.year * 12 + (p.month - 1) + d.months;
     const year = Math.floor(target / 12);
     const month = (target % 12) + 1;
@@ -105,7 +108,7 @@ interface ZonedParts {
 }
 
 const partsFormatters = new Map<string, Intl.DateTimeFormat>();
-function zonedParts(ts: number, timeZone: string): ZonedParts {
+export function zonedParts(ts: number, timeZone: string): ZonedParts {
   let fmt = partsFormatters.get(timeZone);
   if (!fmt) {
     fmt = new Intl.DateTimeFormat("en-US", {
@@ -157,12 +160,13 @@ function zonedToInstant(y: number, mo: number, d: number, h: number, mi: number,
 }
 
 /**
- * The wall-clock parts of `ts` to count days, months and years from. The first instant of a day counts as its midnight,
- * also where DST skips midnight (the day starts at 01:00): the next day starts at midnight again, not at 01:00.
+ * The wall-clock parts of `ts` to count days, months and years from. For a day-aligned `ts`, the first instant of a day
+ * counts as its midnight, also where DST skips midnight (the day starts at 01:00): the next day starts at midnight
+ * again, not at 01:00. Any other time keeps its wall-clock time, also 01:00 on such a day.
  */
-function dayParts(ts: number, timeZone: string): ZonedParts {
+function dayParts(ts: number, timeZone: string, aligned: boolean): ZonedParts {
   const p = zonedParts(ts, timeZone);
-  if ((p.hour || p.minute) && zonedParts(ts - 1000, timeZone).day !== p.day) return { ...p, hour: 0, minute: 0, second: 0 };
+  if (aligned && (p.hour || p.minute) && zonedParts(ts - 1000, timeZone).day !== p.day) return { ...p, hour: 0, minute: 0, second: 0 };
   return p;
 }
 
@@ -182,8 +186,7 @@ export function startOfDays(ts: number, n: number, timeZone: string): number {
  */
 export function startOfHours(ts: number, n: number, timeZone: string): number {
   const p = zonedParts(ts, timeZone);
-  const start = wallHour(p.year, p.month, p.day, Math.floor(p.hour / n) * n, timeZone);
-  return start <= ts ? start : wallHour(p.year, p.month, p.day, Math.floor(p.hour / n) * n - n, timeZone);
+  return wallHour(p.year, p.month, p.day, Math.floor(p.hour / n) * n, timeZone);
 }
 
 export function nextHours(b: number, n: number, timeZone: string): number {
@@ -195,15 +198,22 @@ export function nextHours(b: number, n: number, timeZone: string): number {
 
 /**
  * The instant a wall-clock hour starts. An hour skipped by DST (02:00 on the change to summer time, or midnight in
- * zones that change then) starts when the clock jumps over it, whichever way the zone resolves the missing time.
+ * zones that change then) starts when the clock jumps over it, whichever way the zone resolves the missing time. An
+ * hour that repeats (02:00 on the change back to winter time) starts at its first run, so both runs fall into it.
  */
 function wallHour(y: number, mo: number, d: number, h: number, timeZone: string): number {
-  return zonedToInstant(y, mo, d, h, 0, timeZone);
+  const at = zonedToInstant(y, mo, d, h, 0, timeZone);
+  const back = tzOffset(at - 3 * 3_600_000, timeZone) - tzOffset(at, timeZone);
+  if (back > 0) {
+    const p = zonedParts(at - back, timeZone);
+    if (p.year === y && p.month === mo && p.day === d && p.hour === h && !p.minute) return at - back;
+  }
+  return at;
 }
 
-/** The same wall-clock time `n` days later: 23 or 25 hours per day over a DST change. */
+/** The same wall-clock time `n` days later, from a day start: 23 or 25 hours per day over a DST change. */
 export function addDays(ts: number, n: number, timeZone: string): number {
-  const p = dayParts(ts, timeZone);
+  const p = dayParts(ts, timeZone, true);
   return zonedToInstant(p.year, p.month, p.day + n, p.hour, p.minute, timeZone);
 }
 
@@ -225,8 +235,9 @@ export function startOf(ts: number, unit: SpanUnit, timeZone: string): number {
   }
 }
 
+/** One `unit` later; `ts` is aligned to `unit` (the start of a span or of its anchor). */
 function addUnit(ts: number, unit: SpanUnit, timeZone: string): number {
-  const p = dayParts(ts, timeZone);
+  const p = dayParts(ts, timeZone, unit !== "minute" && unit !== "hour");
   switch (unit) {
     case "minute":
       return ts + UNIT_MS.m;
@@ -247,19 +258,21 @@ function addUnit(ts: number, unit: SpanUnit, timeZone: string): number {
 export function resolveSpan(span: SpanConfig, now: number, timeZone: string): Range {
   if (typeof span === "string") return { start: addDuration(now, negate(parseCalendarDuration(span)), timeZone), end: now };
   const anchor = startOf(now, span.start, timeZone);
-  const start = span.offset ? addAligned(anchor, parseCalendarDuration(span.offset), timeZone) : anchor;
-  const end = span.duration ? addAligned(start, parseCalendarDuration(span.duration), timeZone) : addUnit(start, span.start, timeZone);
+  const days = span.start !== "minute" && span.start !== "hour";
+  const start = span.offset ? addAligned(anchor, parseCalendarDuration(span.offset), timeZone, days) : anchor;
+  const end = span.duration ? addAligned(start, parseCalendarDuration(span.duration), timeZone, days) : addUnit(start, span.start, timeZone);
   return { start, end };
 }
 
 /**
- * A duration added to an aligned time (a midnight): whole days as calendar days, so a span that starts at midnight
- * still starts at midnight across a DST change ({start: day, offset: -1d} is yesterday, not 23:00 the day before).
+ * A duration added to an aligned time. From a midnight (`days`: spans of days, weeks, months, years) whole days count
+ * as calendar days, so a span that starts at midnight still starts at midnight across a DST change ({start: day,
+ * offset: -1d} is yesterday, not 23:00 the day before). From an hour or minute, 24h is 24 hours.
  */
-function addAligned(ts: number, d: CalendarDuration, timeZone: string): number {
-  const months = addDuration(ts, { months: d.months, ms: 0 }, timeZone);
-  const days = Math.trunc(d.ms / 86_400_000);
-  return (days ? addDays(months, days, timeZone) : months) + (d.ms - days * 86_400_000);
+function addAligned(ts: number, d: CalendarDuration, timeZone: string, days: boolean): number {
+  const months = addDuration(ts, { months: d.months, ms: 0 }, timeZone, days);
+  const whole = days ? Math.trunc(d.ms / 86_400_000) : 0;
+  return (whole ? addDays(months, whole, timeZone) : months) + (d.ms - whole * 86_400_000);
 }
 
 /** When an aligned span moves on (e.g. midnight for {start: day}), independent of offset and duration. */
