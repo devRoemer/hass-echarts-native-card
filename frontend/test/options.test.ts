@@ -307,6 +307,8 @@ describe("value formatting", () => {
   it("without a display precision: fewer decimals the bigger the value", () => {
     const en = { locale: { language: "en", number_format: "language" } } as unknown as HomeAssistant;
     expect([1731.35, 639.57, 20.46, 1.234, 0.19, 0.0012345, 0].map((v) => formatNumber(en, v))).toEqual(["1,731", "640", "20.5", "1.23", "0.19", "0.0012", "0"]);
+    // Axis labels keep two decimals: ticks of a slowly changing large value stay apart.
+    expect([1013.2, 1013.4, 1013.25].map((v) => formatNumber(en, v, undefined, true))).toEqual(["1,013.2", "1,013.4", "1,013.25"]);
   });
   it("never shows a minus zero (values that round to 0, axis ticks at -0)", () => {
     const { options } = build(ts);
@@ -504,6 +506,14 @@ describe("live references", () => {
       { 0: [[0, 1], [H, 2]], 1: [[H, 3]] },
     ).options.series;
     expect(grouped[1].data).toEqual([[0, null], [H, 3]]);
+    // Statistics are values per period: a day without one stays empty, it does not repeat the day before.
+    const D = 86_400_000;
+    const stats = build(
+      { series: [{ type: "bar", stack: "a", data: { ha_entity: "sensor.t", source: "statistics", period: "day", stat: "change" } }, { type: "bar", stack: "a", data: { ha_entity: "sensor.h", source: "statistics", period: "day", stat: "change" } }] },
+      {},
+      { 0: [[0, 1], [D, 2], [2 * D, 3]], 1: [[0, 5], [2 * D, 6]] },
+    ).options.series;
+    expect(stats[1].data).toEqual([[0, 5], [D, null], [2 * D, 6]]);
     // Different stacks, and series without one, are left as they are.
     const apart = build({ series: [{ stack: "a", data: { ha_entity: "sensor.t" } }, { stack: "b", data: { ha_entity: "sensor.h" } }] }, {}, { 0: [[0, 1]], 1: [[5, 7]] }).options.series;
     expect(apart.map((s: any) => s.data)).toEqual([[[0, 1]], [[5, 7]]]);

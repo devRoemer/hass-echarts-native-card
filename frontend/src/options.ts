@@ -310,7 +310,8 @@ export function alignStacks(series: unknown[], bySeries: Map<number, FoundRef>):
       // Every timestamp once already (duplicates count as missing ones).
       if (own.size === times.length && (s.data as Point[]).length === times.length) continue;
       const group = bySeries.get(i)!.ref.group;
-      const held = !group?.every || group.func === "raw";
+      // Statistics are values per period, not states: a period without one stays empty.
+      const held = (!group?.every || group.func === "raw") && bySeries.get(i)!.ref.source !== "statistics";
       // Before its first point a series has no state to hold.
       const first = (s.data as Point[])[0]?.[0] ?? Infinity;
       let last: number | null = null;
@@ -353,11 +354,11 @@ export function bucketLabels(ctx: Pick<BuildContext, "refs" | "range" | "timeZon
 }
 
 /** "21.5 °C" for a reference, the number alone without one; arrays (ranges, candles) value by value. */
-function valueText(hass: HomeAssistant, r: FoundRef | undefined, value: unknown): string {
-  if (Array.isArray(value)) return value.map((v) => valueText(hass, r, v)).join(" – ");
+function valueText(hass: HomeAssistant, r: FoundRef | undefined, value: unknown, axis = false): string {
+  if (Array.isArray(value)) return value.map((v) => valueText(hass, r, v, axis)).join(" – ");
   if (typeof value !== "number") return value === null || value === undefined || value === "-" ? "–" : String(value);
   // A combined reference (several entities) formats like its first entity, as its unit does.
-  return r ? formatValue(hass, value, r.ref.entities[0], r.ref.attribute) : formatNumber(hass, value);
+  return r ? formatValue(hass, value, r.ref.entities[0], r.ref.attribute, axis) : formatNumber(hass, value, undefined, axis);
 }
 
 /** What each value of a shaped point is, in the order of its data: candlestick [open, close, low, high], boxplot. */
@@ -489,7 +490,7 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
       if (xRef) {
         fillPath(x, "type", "value");
         fillPath(x, "scale", true);
-        fillPath(x, "axisLabel.formatter", (v: number) => valueText(hass, xRef, v));
+        fillPath(x, "axisLabel.formatter", (v: number) => valueText(hass, xRef, v, true));
       }
     }
     if (x?.type === "time" && hasTimeSeries) fillTimeAxis(ctx, x, locale);
@@ -834,7 +835,7 @@ function fillValueAxes(user: Record<string, any>, allRefs: FoundRef[], hass: Hom
     const refs = onAxis.flatMap(([, i]) => allRefs.filter((r) => (r.kind === "series" || r.kind === "scalar") && r.seriesIndex === i));
     const units = new Set(refs.map((r) => unitOf(hass.states[r.ref.ha_entity], r.ref.attribute) ?? ""));
     const shared = units.size === 1 ? refs[0] : undefined;
-    fillPath(axis, "axisLabel.formatter", (v: number) => valueText(hass, shared, v));
+    fillPath(axis, "axisLabel.formatter", (v: number) => valueText(hass, shared, v, true));
     if (!onAxis.some(([s]) => seriesType(s) === "bar")) fillPath(axis, "scale", true);
   });
 }
