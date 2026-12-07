@@ -531,11 +531,11 @@ export class HassEChartsNativeCard extends LitElement {
   }
 
   private async renderChart(): Promise<void> {
-    // Wait for the first size measurement (it decides the height mode); onResize schedules again.
-    if (!this._hass || !this.config || !this.isConnected || !this.container || !this.width) return;
-    // Off-screen or in a hidden tab: nothing to draw; the next render picks up all changes. The feeds still forget
-    // what the span moved past, or they would grow for as long as the card stays hidden.
-    if (!this.visible || document.hidden) {
+    if (!this._hass || !this.config || !this.isConnected || !this.container) return;
+    // Not laid out yet (the first size measurement decides the height mode; onResize schedules again), off-screen or
+    // in a hidden tab: nothing to draw; the next render picks up all changes. The feeds still forget what the span
+    // moved past, or they would grow for as long as the card stays hidden (also a card hidden from the start).
+    if (!this.width || !this.visible || document.hidden) {
       if (this.running) {
         this.moveRange(Date.now());
         this.trimSources();
@@ -616,7 +616,10 @@ export class HassEChartsNativeCard extends LitElement {
       if (e instanceof EChartsLoadError && e.code === "load_failed" && generation === this.generation) this.retryLoad();
     } finally {
       this.rendering = false;
-      if ((this.dirtyData || this.dirtyOptions) && generation === this.generation && !this._fatal) this.scheduleRender();
+      // A new config or a reconnect during the render (e.g. while ECharts was loading) dropped this render and the
+      // ones scheduled meanwhile: render again. Otherwise only for changes that arrived meanwhile.
+      const stale = generation !== this.generation;
+      if (this.isConnected && (stale || ((this.dirtyData || this.dirtyOptions) && !this._fatal))) this.scheduleRender();
     }
   }
 
