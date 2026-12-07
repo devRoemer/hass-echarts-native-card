@@ -16,19 +16,29 @@ export function numberLocale(hass: HomeAssistant): string | undefined {
   return hass.locale?.language ?? hass.language;
 }
 
+/**
+ * Decimals of a value without a display precision (an average, a sum, an attribute): fewer the bigger it is, so it
+ * reads like a sensor would show it: 1,731 W, 20.5 °C, 0.19 €/kWh, 0.0012.
+ */
+function autoDigits(value: number): Intl.NumberFormatOptions {
+  const a = Math.abs(value);
+  if (a >= 100) return { maximumFractionDigits: 0 };
+  if (a >= 10) return { maximumFractionDigits: 1 };
+  if (a >= 1 || a === 0 || !Number.isFinite(a)) return { maximumFractionDigits: 2 };
+  return { maximumSignificantDigits: 2 };
+}
+
 export function formatNumber(hass: HomeAssistant, value: number, precision?: number): string {
   const locale = numberLocale(hass);
-  const key = `${locale}|${precision}`;
+  const digits = precision !== undefined ? { minimumFractionDigits: precision, maximumFractionDigits: precision } : autoDigits(value);
+  const key = `${locale}|${JSON.stringify(digits)}`;
   let fmt = numberFormats.get(key);
   if (!fmt) {
-    fmt = new Intl.NumberFormat(locale, {
-      ...(precision !== undefined ? { minimumFractionDigits: precision, maximumFractionDigits: precision } : { maximumFractionDigits: 2 }),
-      useGrouping: hass.locale?.number_format !== "none",
-    });
+    fmt = new Intl.NumberFormat(locale, { ...digits, useGrouping: hass.locale?.number_format !== "none" });
     numberFormats.set(key, fmt);
   }
   // No "-0" for minus zero or a small negative that rounds to zero (e.g. -0.04 with one decimal).
-  const scale = 10 ** (fmt.resolvedOptions().maximumFractionDigits ?? 0);
+  const scale = 10 ** (fmt.resolvedOptions().maximumFractionDigits ?? 20);
   if (value <= 0 && Math.round(-value * scale) === 0) return fmt.format(0);
   return fmt.format(value);
 }

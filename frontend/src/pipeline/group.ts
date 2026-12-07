@@ -1,7 +1,7 @@
 // Bucketing of time series with aggregate functions.
 
 import { SHAPE_FUNCS, type GroupFunc, type ShapeFunc } from "../config";
-import { addDays, addDuration, parseCalendarDuration, startOf, startOfDays, tzOffset } from "../time";
+import { addDays, addDuration, nextHours, parseCalendarDuration, startOf, startOfDays, startOfHours, tzOffset } from "../time";
 import type { Point, ShapedPoint } from "../types";
 
 type Aggregate = (values: number[], prevLast: number | null) => number | null;
@@ -81,6 +81,12 @@ export function makeBucketer(every: string | number, timeZone: string): Bucketer
   if (ms <= 0) throw new Error(`group.every "${every}" must be positive`);
   const days = ms / 86_400_000;
   if (Number.isInteger(days)) return { start: (ts) => startOfDays(ts, days, timeZone), next: (b) => addDays(b, days, timeZone) };
+  // Runs of hours within a day (2h, 3h, 6h…): by the wall clock from midnight, so a DST change makes one run longer
+  // or shorter instead of moving all later runs off the hour grid.
+  const hours = ms / 3_600_000;
+  if (Number.isInteger(hours) && hours > 1 && 24 % hours === 0) {
+    return { start: (ts) => startOfHours(ts, hours, timeZone), next: (b) => nextHours(b, hours, timeZone) };
+  }
   return { start: (ts) => bucketStart(ts, ms, timeZone), next: (b) => bucketStart(b + ms + 1, ms, timeZone) };
 }
 

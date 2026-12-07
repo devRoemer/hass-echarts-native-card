@@ -118,6 +118,21 @@ test("a changed live value updates the options", async ({ page }) => {
   expect((await inspect(page, index)).text).not.toBe(t0);
 });
 
+test("a changed live value in a series but outside its data (a markLine) updates the options", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, {
+    echarts: { series: [{ data: { ha_entity: "sensor.temp_living" }, markLine: { data: [{ yAxis: { ha_entity: "sensor.power" } }] } }] },
+  });
+  await settle(page, index);
+  const line = () => page.evaluate((i) => (window as any).__mounted[i].el.chart.getOption().series[0].markLine.data[0].yAxis, index);
+  const y0 = await line();
+  await countUpdates(page, index);
+  await page.clock.runFor(60_000);
+  await settle(page, index);
+  expect((await calls(page, index)).options).toBeGreaterThan(0);
+  expect(await line()).not.toBe(y0);
+});
+
 test("legend selection survives a full options update", async ({ page }) => {
   await openHarness(page);
   const { index } = await mount(page, {
@@ -1093,9 +1108,11 @@ test("the editor lists the series, adds and removes them (production bundle)", a
   });
   expect(result.before).toBe(1);
   expect(result.formData).toEqual({
-    entity: "sensor.power",
+    // A list: more entities can be added (combined).
+    entity: ["sensor.power"],
     name: "Power",
     type: "line",
+    stack: false,
     color: [30, 144, 255],
     // The collapsed Data section: everything at its default.
     attribute: "",
@@ -1103,9 +1120,10 @@ test("the editor lists the series, adds and removes them (production bundle)", a
     source: "auto",
     period: "hour",
     stat: "",
-    group_every: "",
+    // Fields that take typed durations hold the label of a choice (HA's combobox shows the value).
+    group_every: "Automatic (chart width)",
     group_func: "avg",
-    offset: "",
+    offset: "No",
   });
   expect(result.renamed).toMatchObject({ name: "Leistung", itemStyle: { color: "Dodgerblue" } });
   // Renaming writes no data defaults into the reference.

@@ -341,6 +341,8 @@ export class HassEChartsNativeCard extends LitElement {
       let shown = false;
       const source = createSource(() => this._hass!, r.ref, this.range, live, () => {
         this.dirtyData = true;
+        // A value reduced from the span outside the series' data (a markLine at the average): not in a data update.
+        if ((r.kind === "number" || r.kind === "scalar") && !inSeriesData(r)) this.dirtyOptions = true;
         // First data and statistics (polled at most every 5 minutes) show at once; live history at the data pace.
         const first = !shown;
         const urgent = first || !source.stepData;
@@ -402,10 +404,12 @@ export class HassEChartsNativeCard extends LitElement {
     const options: unknown[] = [hass.themes?.darkMode, hass.themes?.theme, hass.locale?.language, hass.locale?.number_format, hass.locale?.time_format, this.config ? this.timeZone : undefined];
     const series: unknown[] = [];
     for (const r of this.refs) {
-      if (r.kind === "scalar" || (r.kind === "number" && r.path[0] === "series")) {
-        if (!hasSource(r)) series.push(liveNumber(ctx, r));
-      } else if (r.kind === "number") options.push(liveNumber(ctx, r));
-      else if (r.kind === "text") (r.path[0] === "series" ? series : options).push(liveText(ctx, r));
+      // The data update only sends each series' data: values elsewhere in a series (a markLine at a setpoint, a
+      // gauge's max) need the whole options.
+      const target = inSeriesData(r) ? series : options;
+      if (r.kind === "scalar" || r.kind === "number") {
+        if (!hasSource(r)) target.push(liveNumber(ctx, r));
+      } else if (r.kind === "text") target.push(liveText(ctx, r));
       // Names: series names and pie labels default to them.
       if (r.kind === "series" || r.kind === "scalar" || r.kind === "x") for (const e of r.ref.entities) options.push(entityName(hass, e), hass.states[e] === undefined);
     }
@@ -459,7 +463,7 @@ export class HassEChartsNativeCard extends LitElement {
           stepData: source.stepData,
           // A value reduced from the span (pie slice) needs every point, whatever the card's width; a sum adds up the
           // recorded values, without the copies that extend a state to the span edges.
-          ...(r.kind === "scalar" ? { downsample: false, pad: r.ref.reduce !== "sum" } : {}),
+          ...(r.kind === "scalar" || r.kind === "number" ? { downsample: false, pad: r.ref.reduce !== "sum" } : {}),
           transform: transform ? (x, t) => transform(x, t, this._hass) : undefined,
         }),
       );
@@ -557,6 +561,7 @@ export class HassEChartsNativeCard extends LitElement {
     if (this.rendering) return;
     this.rendering = true;
     const generation = this.generation;
+    let created = false;
     try {
       if (!this.echarts) {
         const { echarts, ignored } = await loadECharts(this.config.echarts_url);
@@ -587,6 +592,7 @@ export class HassEChartsNativeCard extends LitElement {
       if (create) {
         const chart = this.echarts.init(this.container, theme, { renderer: "svg", locale });
         this.chart = chart;
+        created = true;
         this.scope.chart = chart;
         this.themeKey = themeKey;
         this.localeKey = locale;
@@ -611,6 +617,9 @@ export class HassEChartsNativeCard extends LitElement {
       }
       this._fatal = undefined;
     } catch (e: any) {
+      // A chart whose first options failed has none: the next render sends the whole options again, not only data
+      // to merge into an empty chart.
+      if (created) this.dirtyOptions = true;
       this._fatal = e instanceof EChartsLoadError ? localize(this._hass, LOAD_ERRORS[e.code], { url: e.url ?? "" }) : (e?.message ?? String(e));
       // A missing or wrong ECharts is a setup problem; a download that failed may work later.
       if (e instanceof EChartsLoadError && e.code === "load_failed" && generation === this.generation) this.retryLoad();
@@ -773,6 +782,16 @@ export function keepLegendSelection(chart: any, options: Record<string, any>): v
 
 export { isTimeSeries };
 
-/** References backed by a data source: time series and their x values, and values reduced from the span or computed by `map`. */
+/**
+ * References backed by a data source: time series and their x values, and values reduced from the span or computed by
+ * `map`. Values deeper in a series (a radar point, a treemap tile, a sankey link) are fetched the same way as items;
+ * values outside the series show the current state (refs.ts rejects reduce and these sources there).
+ */
+/** A reference inside echarts.series[i].data: what a data update (dataUpdate) sends. */
+const inSeriesData = (r: FoundRef): boolean => r.path[0] === "series" && r.path[2] === "data";
+const fetchedValue = (r: FoundRef): boolean => r.ref.reduce !== "last" || r.ref.source === "state" || r.ref.source === "service";
 const hasSource = (r: FoundRef): boolean =>
-  r.kind === "series" || r.kind === "x" || (r.kind === "scalar" && (r.ref.reduce !== "last" || r.ref.source === "state" || r.ref.source === "service"));
+  r.kind === "series" ||
+  r.kind === "x" ||
+  (r.kind === "scalar" && fetchedValue(r)) ||
+  (r.kind === "number" && r.path[0] === "series" && fetchedValue(r));

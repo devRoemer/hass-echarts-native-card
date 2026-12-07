@@ -69,6 +69,15 @@ export function findRefs(echarts: Record<string, any>, defaults: Partial<DataRef
       } else {
         kind = TEXT_KEYS.includes(String(last)) ? "text" : "number";
       }
+      // Values outside the series (an axis end, a title) show the current state: nothing fetches a span for them.
+      if ((kind === "number" || kind === "text") && path[0] !== "series") {
+        if (value.reduce !== undefined) {
+          throw new ConfigError(`${formatPath(path)}.reduce`, "only applies to values in echarts.series (the others show the current state)");
+        }
+        if (value.source === "state" || value.source === "service") {
+          throw new ConfigError(`${formatPath(path)}.source`, `${value.source} only applies to values in echarts.series`);
+        }
+      }
       const own: FoundRef = { path, kind, ref: refFor(path, value, kind, defaults), seriesIndex, itemIndex };
       found.push(own);
       if (value.x !== undefined) {

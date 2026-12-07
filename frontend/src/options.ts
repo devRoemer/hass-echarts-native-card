@@ -1,7 +1,7 @@
 // Builds the final ECharts option: references resolved, then "we only fill what is empty".
 
 import { formatAxisTime, formatNumber, formatState, formatTooltipTime, formatValue, precisionOf, unitOf } from "./format";
-import { localize } from "./localize";
+import { localize, type TextKey } from "./localize";
 import { fillPath } from "./merge";
 import { combineValues } from "./pipeline/combine";
 import { pivotRows } from "./pipeline/pivot";
@@ -12,7 +12,7 @@ import { makeBucketer, maxOf, minOf } from "./pipeline/group";
 import { addDays, addDuration, browserTimeZone, parseCalendarDuration, startOf, startOfDays, tzOffset } from "./time";
 import { resolveCssVars } from "./theme";
 import { uses12Hour } from "./format";
-import type { HomeAssistant, SeriesPoint } from "./types";
+import type { HomeAssistant, Point, SeriesPoint } from "./types";
 
 /** What the tooltip reads from the drawn chart. */
 export interface LiveChart {
@@ -56,32 +56,37 @@ const asArray = <T>(v: T | T[] | undefined): T[] => (v === undefined ? [] : Arra
 
 /** Current numeric value of a live reference (number or scalar position); several entities are combined. */
 export function liveNumber(ctx: Pick<BuildContext, "hass" | "transforms">, r: FoundRef): number | null {
-  const current = (e: string) => {
-    const stateObj = ctx.hass.states[e];
-    return stateObj ? parseState(r.ref.attribute !== undefined ? stateObj.attributes[r.ref.attribute] : stateObj.state) : undefined;
-  };
-  let raw: number | string | null | undefined;
-  if (r.ref.entities.length > 1) {
-    const values = r.ref.entities.map(current);
-    if (values.some((v) => v === undefined)) return null;
-    raw = combineValues(values.map((v) => toNumber(v)), r.ref.combine);
-  } else {
-    raw = current(r.ref.ha_entity);
-    if (raw === undefined) return null;
-  }
+  const raw = liveRaw(ctx, r);
+  if (raw === undefined) return null;
   const transform = ctx.transforms.get(r);
   let value = toNumber(transform ? transform(raw, Date.now(), ctx.hass) : raw);
   if (value === null && r.ref.fill === "zero") return 0;
   return value;
 }
 
+/**
+ * The current state as a transform gets it: a number, or the state text ("heat", "on"); several entities combined
+ * (a number). Undefined while an entity is missing.
+ */
+function liveRaw(ctx: Pick<BuildContext, "hass">, r: FoundRef): number | string | null | undefined {
+  const current = (e: string) => {
+    const stateObj = ctx.hass.states[e];
+    return stateObj ? parseState(r.ref.attribute !== undefined ? stateObj.attributes[r.ref.attribute] : stateObj.state) : undefined;
+  };
+  if (r.ref.entities.length === 1) return current(r.ref.ha_entity as string);
+  const values = r.ref.entities.map(current);
+  if (values.some((v) => v === undefined)) return undefined;
+  return combineValues(values.map((v) => toNumber(v)), r.ref.combine);
+}
+
 export function liveText(ctx: Pick<BuildContext, "hass" | "transforms">, r: FoundRef): string {
   const transform = ctx.transforms.get(r);
   if (transform) {
-    const out = transform(liveNumber({ ...ctx, transforms: new Map() }, r), Date.now(), ctx.hass);
+    const raw = liveRaw(ctx, r);
+    const out = raw === undefined ? undefined : transform(raw, Date.now(), ctx.hass);
     return out === undefined || out === null ? "–" : String(out);
   }
-  if (r.ref.entities.length > 1) return formatValue(ctx.hass, liveNumber(ctx, r), r.ref.ha_entity, r.ref.attribute);
+  if (r.ref.entities.length > 1) return formatValue(ctx.hass, liveNumber(ctx, r), r.ref.entities[0], r.ref.attribute);
   return formatState(ctx.hass, r.ref.ha_entity, r.ref.attribute);
 }
 
@@ -185,7 +190,7 @@ export function resolveRef(ctx: BuildContext, r: FoundRef): unknown {
   if (r.kind === "series" && r.xRef) return pairPoints(ctx.seriesData.get(r) ?? [], ctx.seriesData.get(r.xRef) ?? []);
   if (r.kind === "series") return ctx.seriesData.get(r) ?? [];
   if (r.kind === "text") return liveText(ctx, r);
-  const data = r.kind === "scalar" ? ctx.seriesData.get(r) : undefined;
+  const data = r.kind === "scalar" || r.kind === "number" ? ctx.seriesData.get(r) : undefined;
   if (data) return reducePoints(data, r.ref.reduce, Math.min(ctx.range?.end ?? Date.now(), Date.now()));
   return liveNumber(ctx, r);
 }
@@ -277,7 +282,44 @@ export function resolveSeries(ctx: BuildContext): { series: unknown[]; pivot?: P
     }
     return out;
   });
+  alignStacks(series, bySeries);
   return { series, pivot };
+}
+
+/**
+ * Stacked time series on the same timestamps. ECharts stacks a time or value axis point by point by position in the
+ * data, not by time: two sensors recorded at different moments (or a bucket one of them lacks) would add up values
+ * of different times. Every series of a stack gets every timestamp of the stack: a recorded state holds until the next
+ * one (so its value is carried to the timestamps of the others), a missing bucket of a grouped series stays empty.
+ */
+export function alignStacks(series: unknown[], bySeries: Map<number, FoundRef>): void {
+  const stacks = new Map<string, number[]>();
+  series.forEach((s, i) => {
+    const r = bySeries.get(i);
+    if (!isObject(s) || s.stack === undefined || s.stack === null || !r || r.kind !== "series" || r.xRef || r.ref.pivot) return;
+    if (!Array.isArray(s.data) || !s.data.every((p) => Array.isArray(p) && p.length === 2)) return;
+    const key = `${String(s.stack)}|${Number(s.xAxisIndex ?? 0)}|${Number(s.yAxisIndex ?? 0)}`;
+    stacks.set(key, [...(stacks.get(key) ?? []), i]);
+  });
+  for (const members of stacks.values()) {
+    if (members.length < 2) continue;
+    const times = [...new Set(members.flatMap((i) => ((series[i] as Record<string, any>).data as Point[]).map((p) => p[0])))].sort((a, b) => a - b);
+    for (const i of members) {
+      const s = series[i] as Record<string, any>;
+      const own = new Map((s.data as Point[]).map((p) => [p[0], p[1]]));
+      if (own.size === times.length) continue;
+      const group = bySeries.get(i)!.ref.group;
+      const held = !group?.every || group.func === "raw";
+      // Before its first point a series has no state to hold.
+      const first = (s.data as Point[])[0]?.[0] ?? Infinity;
+      let last: number | null = null;
+      s.data = times.map((t) => {
+        if (own.has(t)) last = own.get(t)!;
+        else if (!held || t < first) return [t, null];
+        return [t, last];
+      });
+    }
+  }
 }
 
 /** Default names per reference (series and items): the entity name, with area and device where two would be the same. */
@@ -313,7 +355,38 @@ export function bucketLabels(ctx: Pick<BuildContext, "refs" | "range" | "timeZon
 function valueText(hass: HomeAssistant, r: FoundRef | undefined, value: unknown): string {
   if (Array.isArray(value)) return value.map((v) => valueText(hass, r, v)).join(" – ");
   if (typeof value !== "number") return value === null || value === undefined || value === "-" ? "–" : String(value);
-  return r ? formatValue(hass, value, r.ref.ha_entity, r.ref.attribute) : formatNumber(hass, value);
+  // A combined reference (several entities) formats like its first entity, as its unit does.
+  return r ? formatValue(hass, value, r.ref.entities[0], r.ref.attribute) : formatNumber(hass, value);
+}
+
+/** What each value of a shaped point is, in the order of its data: candlestick [open, close, low, high], boxplot. */
+const SHAPE_LABELS: Record<string, TextKey[]> = {
+  candlestick: ["tooltip.first", "tooltip.last", "tooltip.min", "tooltip.max"],
+  boxplot: ["tooltip.min", "tooltip.q1", "tooltip.median", "tooltip.q3", "tooltip.max"],
+};
+
+/** A shaped point as one line per value, "label<tab>value": the tooltip shows them as rows below the series name. */
+function shapeText(hass: HomeAssistant, r: FoundRef | undefined, value: unknown[], labels: TextKey[]): string {
+  return labels.map((key, i) => `${localize(hass, key)}\t${valueText(hass, r, value[i])}`).join("\n");
+}
+
+/**
+ * Room right of the plot for the labels at the end of horizontal markLines ("Now", "Setpoint"), which ECharts does
+ * not keep any for: about 7 px per character of the longest (a value without a formatter counts as 6).
+ */
+function markLineRoom(list: Record<string, any>[]): number {
+  let chars = 0;
+  for (const s of list) {
+    const ml = s.markLine;
+    if (!isObject(ml) || ml.label?.show === false || (ml.label?.position ?? "end") !== "end") continue;
+    for (const d of asArray(ml.data)) {
+      // Horizontal lines: at a value of the y axis or at the series' average, min or max.
+      if (!isObject(d) || (d.yAxis === undefined && d.type === undefined) || d.label?.show === false) continue;
+      const f = d.label?.formatter ?? ml.label?.formatter;
+      chars = Math.max(chars, typeof f === "string" ? f.replace(/\{[^}]*\}/g, "000000").length : 6);
+    }
+  }
+  return chars ? chars * 7 + 10 : 0;
 }
 
 export function buildOptions(ctx: BuildContext): Record<string, any> {
@@ -343,8 +416,18 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
     if (!isObject(s)) return;
     const r = bySeries.get(i);
     const itemRefs = ctx.refs.filter((x) => x.kind === "scalar" && x.seriesIndex === i);
+    if (!r && !itemRefs.length) {
+      // Values deeper in the series (radar points, treemap tiles, sankey links): with the unit and precision of
+      // their entities when they share a unit, else as a plain number.
+      const deep = ctx.refs.filter((x) => x.kind === "number" && x.path[0] === "series" && x.path[1] === i);
+      if (!deep.length) return;
+      const units = new Set(deep.map((x) => unitOf(hass.states[x.ref.entities[0]], x.ref.attribute)));
+      const shared = units.size === 1 ? deep[0] : undefined;
+      fillPath(s, "tooltip.valueFormatter", (value: unknown) => valueText(hass, shared, value));
+      return;
+    }
     // Heatmap cells get their own (below): their value is [column, row, value].
-    if ((!r && !itemRefs.length) || r?.ref.pivot) return;
+    if (r?.ref.pivot) return;
     // Points of x and y: the time they belong to, then both values with their units.
     if (r?.xRef) {
       fillPath(s, "tooltip.formatter", (p: { value?: unknown; marker?: unknown; seriesName?: unknown }) =>
@@ -353,10 +436,35 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
       fillPath(s, "tooltip.padding", 0);
       return;
     }
-    fillPath(s, "tooltip.valueFormatter", (value: unknown, dataIndex?: number) =>
-      valueText(hass, r ?? itemRefs.find((x) => x.itemIndex === dataIndex) ?? itemRefs[0], value),
-    );
+    const labels = SHAPE_LABELS[seriesType(s)];
+    fillPath(s, "tooltip.valueFormatter", (value: unknown, dataIndex?: number) => {
+      const ref = r ?? itemRefs.find((x) => x.itemIndex === dataIndex) ?? itemRefs[0];
+      return labels && Array.isArray(value) && value.length === labels.length ? shapeText(hass, ref, value, labels) : valueText(hass, ref, value);
+    });
   });
+
+  // MarkLine labels ("Now", "Setpoint") in the text color: ECharts' own is dark text with a white outline, which
+  // blurs on a dark card (it only adds the outline when no color is set).
+  for (const s of list) if (isObject(s.markLine)) fillPath(s, "markLine.label.color", "var(--primary-text-color, #212121)");
+
+  // Several needles on one gauge: ECharts puts every name and value in the same spot; they go side by side below.
+  for (const s of list) {
+    if (seriesType(s) !== "gauge" || !Array.isArray(s.data) || s.data.length < 2) continue;
+    const n = s.data.length;
+    s.data = s.data.map((d: unknown, k: number) => {
+      const item = isObject(d) ? d : { value: d };
+      const x = `${Math.round(-70 + (140 * k) / (n - 1))}%`;
+      // What the series sets for all its needles stays: an item setting of its own would win over it.
+      const layout: [string, string, unknown][] = [
+        ["title", "offsetCenter", [x, "75%"]],
+        ["title", "fontSize", 11],
+        ["detail", "offsetCenter", [x, "100%"]],
+        ["detail", "fontSize", 16],
+      ];
+      for (const [part, key, value] of layout) if (s[part]?.[key] === undefined) fillPath(item, `${part}.${key}`, value);
+      return item;
+    });
+  }
 
   if (cartesian) {
     if (user.xAxis === undefined) user.xAxis = {};
@@ -395,7 +503,7 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
     const title = asArray(user.title).some((t: any) => t?.text);
     user.grid = {
       left: 10,
-      right: 15,
+      right: Math.max(15, markLineRoom(list)),
       top: title ? 40 : toolbox ? 36 : 16,
       bottom: user.legend !== undefined && user.legend?.show !== false ? 36 : 8,
       outerBoundsMode: "same",
@@ -524,7 +632,7 @@ const POINT_TYPES = ["line", "bar", "scatter", "effectScatter", "pictorialBar"];
  * The value of [t, y] points nearest to `time`; none before the first point or after the last one (by more than the
  * distance to the next point).
  */
-export function nearestValue(data: unknown, time: number): unknown {
+export function nearestValue(data: unknown, time: number, step?: unknown): unknown {
   if (!Array.isArray(data) || !data.length) return undefined;
   const x = (k: number) => (Array.isArray(data[k]) ? Number(data[k][0]) : NaN);
   let lo = 0;
@@ -534,6 +642,12 @@ export function nearestValue(data: unknown, time: number): unknown {
     if (x(mid) < time) lo = mid + 1;
     else hi = mid;
   }
+  // A step line shows what it draws there: step end holds a value until the next point, step start (true) shows the
+  // next value from the previous point on.
+  if ((step === "end" || step === "start" || step === true) && time < x(0)) return undefined;
+  if (step === "end" && x(lo) > time) return data[lo - 1][1];
+  if ((step === "start" || step === true) && x(lo) < time) return undefined;
+  if (step === "end" || step === "start" || step === true) return data[lo][1];
   const k = lo > 0 && Math.abs(x(lo - 1) - time) <= Math.abs(x(lo) - time) ? lo - 1 : lo;
   const gap = data.length > 1 ? Math.abs(x(Math.min(k + 1, data.length - 1)) - x(Math.max(k - 1, 0))) : 0;
   if (!(Math.abs(x(k) - time) <= gap)) return undefined;
@@ -568,14 +682,22 @@ export function axisTooltip(params: unknown, series: unknown[], header?: unknown
       const v = p.value;
       raw = Array.isArray(v) ? (v.length > 2 ? v.slice(1) : v[1]) : v;
     } else if (live && isObject(s) && POINT_TYPES.includes(seriesType(s)) && (s.xAxisIndex ?? 0) === 0 && s.tooltip?.show !== false && live.shown(s.name)) {
-      raw = nearestValue(s.data, Number(time));
+      raw = nearestValue(s.data, Number(time), s.step);
       const color = live.color(i);
       if (typeof color === "string") marker = `<span style="display:inline-block;margin-right:4px;border-radius:10px;width:10px;height:10px;background-color:${escapeHtml(color)};"></span>`;
     } else continue;
     if (isEmpty(raw)) continue;
     const format = s?.tooltip?.valueFormatter;
     const text = typeof format === "function" ? format(raw, p?.dataIndex) : Array.isArray(raw) ? raw.join(" – ") : raw;
-    rows.push(row(marker, p?.seriesName ?? s?.name, text));
+    const lines = String(text).split("\n");
+    if (lines.length > 1 && lines.every((l) => l.includes("\t"))) {
+      // A shaped point (candle, box): the series name, then a labelled row per value.
+      rows.push(`<div style="display:flex;align-items:center;gap:2px;margin-top:4px">${marker}<span>${escapeHtml(p?.seriesName ?? s?.name)}</span></div>`);
+      for (const line of lines) {
+        const [label, value] = line.split("\t");
+        rows.push(`<div style="margin-left:14px">${escapeHtml(label)}:&nbsp;<b>${escapeHtml(value)}</b></div>`);
+      }
+    } else rows.push(row(marker, p?.seriesName ?? s?.name, lines.length > 1 ? lines.join(" ") : text));
   }
   return (
     `<div style="padding:5px 10px;font-size:12px;background:color-mix(in srgb, var(--primary-text-color) 8%, transparent);border-bottom:1px solid var(--divider-color)">${escapeHtml(title)}</div>` +

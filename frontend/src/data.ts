@@ -63,6 +63,8 @@ export class SeriesSource implements DataSource {
   private stats: Point[] = [];
   private backfillFor?: number;
   private backfilling = false;
+  /** Counts statistics requests: the answer of an older one that comes late is dropped. */
+  private statisticsRequest = 0;
   private timer?: ReturnType<typeof setInterval>;
   private stopped = false;
 
@@ -104,11 +106,12 @@ export class SeriesSource implements DataSource {
       }
       return;
     }
-    // Rolling spans end "now", which is already a few ms in the past here; such ranges must stay live.
+    // Rolling spans end "now", which is already a few ms in the past here; such ranges must stay live. Without live
+    // refresh (manual, every 10m) the history up to now is enough: a subscription would stream every change into a
+    // feed that nothing draws or trims until the next refresh. Up to the next full minute, so cards share the request.
     const openEnded = end >= Date.now() - OPEN_END_TOLERANCE;
-    this.feed = acquireHistory(hass, { entityId: this.ref.ha_entity, attribute: this.ref.attribute, start, end: openEnded ? undefined : end }, () =>
-      this.onFeed(start),
-    );
+    const until = !openEnded ? end : this.live ? undefined : Math.min(end, Math.ceil(Date.now() / 60_000) * 60_000);
+    this.feed = acquireHistory(hass, { entityId: this.ref.ha_entity, attribute: this.ref.attribute, start, end: until }, () => this.onFeed(start));
   }
 
   private onFeed(start: number): void {
@@ -143,14 +146,19 @@ export class SeriesSource implements DataSource {
   }
 
   private async loadStatistics(start: number, end: number): Promise<void> {
+    // Polls can overlap on a slow server: only the newest request's answer counts, an older one must not replace it.
+    const request = ++this.statisticsRequest;
+    let samples: Sample[] | undefined;
+    let error: string | undefined;
     try {
       const stateObj = this.hass().states[this.ref.ha_entity];
-      this.samples = await fetchStatisticsShared(this.hass(), this.ref.ha_entity, start, end, this.ref.period, this.ref.stat ?? defaultStat(stateObj));
-      this.error = undefined;
+      samples = await fetchStatisticsShared(this.hass(), this.ref.ha_entity, start, end, this.ref.period, this.ref.stat ?? defaultStat(stateObj));
     } catch (e: any) {
-      this.error = e?.message ?? String(e);
+      error = e?.message ?? String(e);
     }
-    if (this.stopped) return;
+    if (this.stopped || request !== this.statisticsRequest) return;
+    if (samples) this.samples = samples;
+    this.error = error;
     this.loaded = true;
     this.onChange();
   }
@@ -215,8 +223,10 @@ export class CombinedSource implements DataSource {
     this.parts.forEach((p) => p.stop());
   }
   trim(rangeStart: number): void {
+    // Combining is redone only when a part dropped points (trim runs on every render; combining sorts all times).
+    const before = this.parts.map((p) => [p.samples, p.samples.length] as const);
     this.parts.forEach((p) => p.trim(rangeStart));
-    this.cache = undefined;
+    if (this.parts.some((p, i) => p.samples !== before[i][0] || p.samples.length !== before[i][1])) this.cache = undefined;
   }
 }
 

@@ -349,6 +349,15 @@ describe("SeriesSource", () => {
     src.stop();
   });
 
+  it("without live refresh the history ends now: no stream of changes nothing draws", async () => {
+    const hass = fakeHass({ "sensor.a": {} });
+    const src = new SeriesSource(() => hass, ref({}), { start: NOW - H, end: NOW + H }, false, () => undefined);
+    src.start();
+    await flush();
+    expect(hass.subs[0].end_time).toBe(new Date(Math.ceil(NOW / 60_000) * 60_000).toISOString());
+    src.stop();
+  });
+
   it("past ranges request an end time", async () => {
     const hass = fakeHass({ "sensor.a": {} });
     const src = new SeriesSource(() => hass, ref({}), { start: NOW - 48 * H, end: NOW - 24 * H }, true, () => undefined);
