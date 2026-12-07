@@ -55,6 +55,12 @@ export function echartsTheme(el: Element, darkMode: boolean): Record<string, any
       title: { color: secondary },
       detail: { color: text },
     },
+    // Labels of pies and sankeys: in the text color without ECharts' dark text and white outline, which blur on a
+    // dark card.
+    pie: { label: { color: text, textBorderWidth: 0 } },
+    sankey: { label: { color: text, textBorderWidth: 0 } },
+    // Boxes filled with the card's color, not ECharts' white (a white block on a dark card).
+    boxplot: { itemStyle: { color: card } },
     categoryAxis: axis,
     valueAxis: axis,
     timeAxis: axis,

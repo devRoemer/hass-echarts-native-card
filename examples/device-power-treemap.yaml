@@ -1,0 +1,42 @@
+# Each device's average power today as a treemap, grouped by floor: the bigger the tile, the more energy it used (reduce: avg).
+type: custom:hass-echarts-native-card
+span:
+  start: day
+echarts:
+  series:
+    - type: treemap
+      roam: false
+      nodeClick: false
+      breadcrumb:
+        show: false
+      data:
+        - name: Ground floor
+          children:
+            - name: Fridge
+              value:
+                ha_entity: sensor.power_fridge
+                reduce: avg
+            - name: TV
+              value:
+                ha_entity: sensor.power_tv
+                reduce: avg
+            - name: Lights
+              value:
+                ha_entity: sensor.power_lights
+                reduce: avg
+        - name: Basement
+          children:
+            - name: Heat pump
+              value:
+                ha_entity: sensor.power_heat_pump
+                reduce: avg
+            - name: Washing machine
+              value:
+                ha_entity: sensor.power_washer
+                reduce: avg
+        - name: Upstairs
+          children:
+            - name: Office
+              value:
+                ha_entity: sensor.power_office
+                reduce: avg

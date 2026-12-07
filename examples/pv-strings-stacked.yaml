@@ -1,0 +1,22 @@
+# The two PV strings as stacked bars per hour: each bar shows the whole output, split into east and west.
+type: custom:hass-echarts-native-card
+span:
+  start: day
+echarts:
+  series:
+    - name: East
+      type: bar
+      stack: total
+      data:
+        ha_entity: sensor.pv_east_power
+        group:
+          every: 1h
+          func: avg
+    - name: West
+      type: bar
+      stack: total
+      data:
+        ha_entity: sensor.pv_west_power
+        group:
+          every: 1h
+          func: avg

@@ -71,12 +71,15 @@ export function processSeries(samples: Sample[], o: ProcessOptions): SeriesPoint
   // Shift fetched data (start+offset … end+offset) onto the displayed range; transform sees the time it is shown at.
   let data: Point[] = samples.map(([t, v]) => [t - offset, o.transform ? toNumber(o.transform(v, t - offset)) : toNumber(v)]);
   data = applyFill(data, o.ref.fill);
+  // Grouped up to now; data beyond now (a forecast) up to its last point, within the range.
+  const lastTime = data.length ? data[data.length - 1][0] : -Infinity;
+  const groupEnd = Math.min(o.end, Math.max(o.now, lastTime + 1));
 
   if (o.ref.group && (SHAPE_FUNCS as readonly string[]).includes(o.ref.group.func)) {
-    return groupShaped(data, o.ref.group.func as ShapeFunc, o.ref.group.every!, o.start, Math.min(o.end, o.now), o.timeZone, o.stepData);
+    return groupShaped(data, o.ref.group.func as ShapeFunc, o.ref.group.every!, o.start, groupEnd, o.timeZone, o.stepData);
   }
   if (o.ref.group && o.ref.group.func !== "raw") {
-    return group(data, o.ref.group.func, o.ref.group.every!, o.start, Math.min(o.end, o.now), o.timeZone, o.stepData);
+    return group(data, o.ref.group.func, o.ref.group.every!, o.start, groupEnd, o.timeZone, o.stepData);
   }
 
   // Clip to the range, keeping the value in effect at the start.

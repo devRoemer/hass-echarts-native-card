@@ -2,6 +2,7 @@
 
 import type { Pivot } from "../config";
 import { parseCalendarDuration, startOf } from "../time";
+import { makeBucketer } from "./group";
 import type { Point } from "../types";
 
 export interface HeatmapRow {
@@ -22,8 +23,10 @@ export function pivotRows(points: Point[], pivot: Pivot, every: string, timeZone
 
   const rows = new Map<number, Map<string, number | null>>();
   const columns = new Map<string, number>();
+  // The bucket a point is the middle of: half a bucket back would be the day before for a 23-hour day.
+  const buckets = makeBucketer(every, timeZone);
   for (const [middle, y] of points) {
-    const start = middle - bucket / 2;
+    const start = buckets.start(middle);
     const row = startOf(start, pivot, timeZone);
     const label = colLabel(start);
     if (!columns.has(label)) columns.set(label, start - row);

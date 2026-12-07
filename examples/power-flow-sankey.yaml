@@ -1,0 +1,59 @@
+# Where the power goes right now as a sankey: from the house to its floors to each device; a floor's flow is the sum of its devices (combine).
+type: custom:hass-echarts-native-card
+echarts:
+  series:
+    - type: sankey
+      left: 10
+      right: 110
+      # Room between the nodes, so that the labels of small flows do not overlap.
+      nodeGap: 14
+      data:
+        - name: House
+        - name: Ground floor
+        - name: Basement
+        - name: Upstairs
+        - name: Fridge
+        - name: TV
+        - name: Lights
+        - name: Heat pump
+        - name: Washing machine
+        - name: Office
+      links:
+        - source: House
+          target: Ground floor
+          value:
+            ha_entity: [sensor.power_fridge, sensor.power_tv, sensor.power_lights]
+            combine: sum
+        - source: House
+          target: Basement
+          value:
+            ha_entity: [sensor.power_heat_pump, sensor.power_washer]
+            combine: sum
+        - source: House
+          target: Upstairs
+          value:
+            ha_entity: sensor.power_office
+        - source: Ground floor
+          target: Fridge
+          value:
+            ha_entity: sensor.power_fridge
+        - source: Ground floor
+          target: TV
+          value:
+            ha_entity: sensor.power_tv
+        - source: Ground floor
+          target: Lights
+          value:
+            ha_entity: sensor.power_lights
+        - source: Basement
+          target: Heat pump
+          value:
+            ha_entity: sensor.power_heat_pump
+        - source: Basement
+          target: Washing machine
+          value:
+            ha_entity: sensor.power_washer
+        - source: Upstairs
+          target: Office
+          value:
+            ha_entity: sensor.power_office

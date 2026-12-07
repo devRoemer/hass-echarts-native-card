@@ -2,7 +2,7 @@
 // buildOptions: references resolved, "we only fill what is empty", user always wins.
 
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { axisTooltip, bandRenderItem, bucketLabels, buildOptions, dataUpdate, dayBucket, escapeHtml, nearestValue, refAt, resolveSeries, zoneTicks, type BuildContext } from "../src/options";
+import { axisTooltip, bandRenderItem, liveText, bucketLabels, buildOptions, dataUpdate, dayBucket, escapeHtml, nearestValue, refAt, resolveSeries, zoneTicks, type BuildContext } from "../src/options";
 import { findRefs, type FoundRef } from "../src/refs";
 import { echartsLocale, formatNumber } from "../src/format";
 import { toolboxTexts } from "../src/localize";
@@ -67,6 +67,13 @@ describe("fills only what is empty", () => {
     expect(options.yAxis).toMatchObject({ scale: true });
     expect(options.legend).toBeUndefined();
     expect(options.grid).toMatchObject({ left: 10, right: 15, top: 16, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "axisLabel" });
+  });
+  it("keeps room right of the plot for the labels of horizontal markLines", () => {
+    const right = (markLine: Record<string, any>) => build({ series: [{ data: { ha_entity: "sensor.t" }, markLine }] }).options.grid.right;
+    expect(right({ label: { formatter: "Setpoint" }, data: [{ yAxis: 21 }] })).toBe(66);
+    expect(right({ data: [{ type: "average" }] })).toBe(52);
+    expect(right({ label: { show: false }, data: [{ yAxis: 21 }] })).toBe(15);
+    expect(right({ data: [{ xAxis: 5 }] })).toBe(15);
   });
   it("user values win", () => {
     const { options } = build(
@@ -297,6 +304,10 @@ describe("value formatting", () => {
     expect(fmt("language")).toBe("1.234.567,89");
     expect(fmt("comma_decimal")).toBe("1,234,567.89");
   });
+  it("without a display precision: fewer decimals the bigger the value", () => {
+    const en = { locale: { language: "en", number_format: "language" } } as unknown as HomeAssistant;
+    expect([1731.35, 639.57, 20.46, 1.234, 0.19, 0.0012345, 0].map((v) => formatNumber(en, v))).toEqual(["1,731", "640", "20.5", "1.23", "0.19", "0.0012", "0"]);
+  });
   it("never shows a minus zero (values that round to 0, axis ticks at -0)", () => {
     const { options } = build(ts);
     expect(options.series[0].tooltip.valueFormatter(-0.04)).toBe("0,0 °C");
@@ -396,6 +407,11 @@ describe("tooltip", () => {
   it("finds the nearest point within the data", () => {
     const data = [[0, "a"], [10, "b"], [20, "c"]];
     expect([-5, 0, 4, 6, 20, 30, 45].map((t) => nearestValue(data, t))).toEqual(["a", "a", "a", "b", "c", "c", undefined]);
+    // Step lines: the value drawn there (end: held until the next point; start: the next one).
+    expect([-5, 0, 4, 9, 10, 25].map((t) => nearestValue(data, t, "end"))).toEqual([undefined, "a", "a", "a", "b", "c"]);
+    expect([0, 4, 10, 25].map((t) => nearestValue(data, t, "start"))).toEqual(["a", "b", "b", undefined]);
+    // A step end line that ended: nothing after more than the gap before its last point.
+    expect(nearestValue(data, 35, "end")).toBeUndefined();
     expect(nearestValue([[5, 1]], 5)).toBe(1);
     expect(nearestValue([[5, 1]], 6)).toBeUndefined();
     expect(nearestValue([], 1)).toBeUndefined();
@@ -456,6 +472,88 @@ describe("live references", () => {
     const seriesData = new Map<FoundRef, SeriesPoint[]>([[refs[0], [[0, 2], [1, 3]]]]);
     const { options } = build(echarts, { refs, seriesData, range: { start: 0, end: 2 } });
     expect(options.series[0].data.map((d: any) => d.value)).toEqual([5, 55]);
+  });
+  it("formats values deeper in a series with the unit they share, plain numbers when units differ", () => {
+    // A markLine with an entity of its own does not give the static values its unit.
+    const marked = build({ series: [{ type: "line", data: [[0, 5], [1, 6]], markLine: { data: [{ yAxis: { ha_entity: "sensor.t" } }] } }] }).options;
+    expect(marked.series[0].tooltip?.valueFormatter).toBeUndefined();
+    const same = build({ series: [{ type: "radar", data: [{ value: [{ ha_entity: "sensor.t" }, { ha_entity: "sensor.t" }] }] }] }).options;
+    expect(same.series[0].tooltip.valueFormatter(21.4985)).toBe("21,5 °C");
+    const mixed = build({ series: [{ type: "radar", data: [{ value: [{ ha_entity: "sensor.t" }, { ha_entity: "sensor.h" }] }] }] }).options;
+    expect(mixed.series[0].tooltip.valueFormatter(56.36586)).toBe("56,4");
+  });
+  it("puts the names and values of several gauge needles side by side", () => {
+    const one = build({ series: [{ type: "gauge", data: [{ ha_entity: "sensor.t" }] }] }).options.series[0].data[0];
+    expect(one.title?.offsetCenter).toBeUndefined();
+    const data = build({ series: [{ type: "gauge", data: [{ ha_entity: "sensor.t" }, { value: { ha_entity: "sensor.h" }, detail: { offsetCenter: [0, 0] } }] }] }).options.series[0].data;
+    expect(data[0]).toMatchObject({ title: { offsetCenter: ["-70%", "75%"] }, detail: { offsetCenter: ["-70%", "100%"] } });
+    expect(data[1]).toMatchObject({ title: { offsetCenter: ["70%", "75%"] }, detail: { offsetCenter: [0, 0] } });
+    // Settings of the series for all needles are not overridden by the item layout.
+    const own = build({ series: [{ type: "gauge", detail: { offsetCenter: [0, "40%"] }, title: { fontSize: 14 }, data: [{ ha_entity: "sensor.t" }, { ha_entity: "sensor.h" }] }] }).options.series[0].data;
+    expect(own[0].detail.offsetCenter).toBeUndefined();
+    expect(own[0].title.fontSize).toBeUndefined();
+    expect(own[0].title.offsetCenter).toEqual(["-70%", "75%"]);
+  });
+  it("stacks time series by time: a state holds until the next, a missing bucket stays empty", () => {
+    const raw = build({ series: [{ stack: "a", data: { ha_entity: "sensor.t" } }, { stack: "a", data: { ha_entity: "sensor.h" } }] }, {}, { 0: [[0, 1], [10, 2]], 1: [[5, 7], [10, 8]] }).options.series;
+    expect(raw[0].data).toEqual([[0, 1], [5, 1], [10, 2]]);
+    expect(raw[1].data).toEqual([[0, null], [5, 7], [10, 8]]);
+    const grouped = build(
+      { series: [{ type: "bar", stack: "a", data: { ha_entity: "sensor.t", group: { every: "1h" } } }, { type: "bar", stack: "a", data: { ha_entity: "sensor.h", group: { every: "1h" } } }] },
+      {},
+      { 0: [[0, 1], [H, 2]], 1: [[H, 3]] },
+    ).options.series;
+    expect(grouped[1].data).toEqual([[0, null], [H, 3]]);
+    // Different stacks, and series without one, are left as they are.
+    const apart = build({ series: [{ stack: "a", data: { ha_entity: "sensor.t" } }, { stack: "b", data: { ha_entity: "sensor.h" } }] }, {}, { 0: [[0, 1]], 1: [[5, 7]] }).options.series;
+    expect(apart.map((s: any) => s.data)).toEqual([[[0, 1]], [[5, 7]]]);
+  });
+  it("formats combined values deeper in a series with the unit of their entities", () => {
+    const options = build({ series: [{ type: "radar", data: [{ value: [{ ha_entity: ["sensor.t", "sensor.t"] }] }] }] }).options;
+    expect(options.series[0].tooltip.valueFormatter(21.4985)).toBe("21,5 °C");
+  });
+  it("shows a formatter's own lines as one value, not as a shape", () => {
+    const html = axisTooltip([{ axisValue: 5, seriesIndex: 0, seriesName: "Out", value: [5, 2] }], [{ tooltip: { valueFormatter: () => "2 W\n(peak)" } }]);
+    expect(html).toContain("<b>2 W (peak)</b>");
+    expect(html).not.toContain("undefined");
+  });
+  it("a transform of a text value gets the state text, a number when the state is one", () => {
+    const states = { ...hass.states, "climate.x": state("climate.x", "heat") };
+    const [r] = findRefs({ title: { text: { ha_entity: "climate.x" } } }, {});
+    const seen: unknown[] = [];
+    const transforms = new Map([[r, (x: unknown) => (seen.push(x), x === "heat" ? "Heizen" : x)]]) as BuildContext["transforms"];
+    expect(liveText({ hass: { ...hass, states }, transforms }, r)).toBe("Heizen");
+    const [t] = findRefs({ title: { text: { ha_entity: "sensor.t" } } }, {});
+    liveText({ hass, transforms: new Map([[t, (x: unknown) => (seen.push(x), x)]]) as BuildContext["transforms"] }, t);
+    expect(seen).toEqual(["heat", 21.46]);
+  });
+  it("rejects reduce and fetched sources for values outside the series (they show the current state)", () => {
+    expect(() => findRefs({ yAxis: { max: { ha_entity: "sensor.t", reduce: "max" } }, series: [] }, {})).toThrow(/yAxis\.max\.reduce/);
+    expect(() => findRefs({ title: { text: { ha_entity: "sensor.t", source: "state", map: "EVAL:(x) => x" } }, series: [] }, {})).toThrow(/title\.text\.source/);
+    // A text in a series (a label) shows the current state too.
+    expect(() => findRefs({ series: [{ label: { text: { ha_entity: "sensor.t", reduce: "avg" } } }] }, {})).toThrow(/series\[0\]\.label\.text\.reduce/);
+  });
+  it("labels each value of a candle and a box in the tooltip", () => {
+    const candle = build({ series: [{ type: "candlestick", data: { ha_entity: "sensor.t", group: { every: "1d", func: "ohlc" } } }] }).options.series[0];
+    expect(candle.tooltip.valueFormatter([2.1, -3, -5, 3])).toBe("Erster\t2,1 °C\nLetzter\t-3,0 °C\nMin\t-5,0 °C\nMax\t3,0 °C");
+    const html = axisTooltip([{ axisValue: 5, seriesIndex: 0, seriesName: "Out", value: [5, 2.1, -3, -5, 3] }], [candle]);
+    expect(html).toContain("<span>Out</span>");
+    expect(html).toContain("Erster:&nbsp;<b>2,1 °C</b>");
+    expect(html).toContain("Max:&nbsp;<b>3,0 °C</b>");
+  });
+  it("reduces values deeper in a series (radar points, treemap tiles) from the data of the span", () => {
+    const echarts = {
+      series: [
+        { type: "radar", data: [{ value: [{ ha_entity: "sensor.t", reduce: "avg" }, { ha_entity: "sensor.h" }] }] },
+        { type: "treemap", data: [{ name: "A", children: [{ name: "B", value: { ha_entity: "sensor.t", reduce: "max" } }] }] },
+      ],
+    };
+    const refs = findRefs(echarts, {});
+    expect(refs.map((r) => r.kind)).toEqual(["number", "number", "number"]);
+    const seriesData = new Map<FoundRef, SeriesPoint[]>([[refs[0], [[0, 2], [1, 4]]], [refs[2], [[0, 2], [1, 4]]]]);
+    const { options } = build(echarts, { refs, seriesData, range: { start: 0, end: 2 } });
+    expect(options.series[0].data[0].value).toEqual([3, 55]);
+    expect(options.series[1].data[0].children[0].value).toBe(4);
   });
 });
 

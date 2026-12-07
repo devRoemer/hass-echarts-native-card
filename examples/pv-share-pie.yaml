@@ -1,0 +1,16 @@
+# How today's PV output splits between the east and west string, as a pie of their average power since midnight (reduce: avg).
+type: custom:hass-echarts-native-card
+span:
+  start: day
+echarts:
+  series:
+    - type: pie
+      data:
+        - value:
+            ha_entity: sensor.pv_east_power
+            reduce: avg
+          name: East
+        - value:
+            ha_entity: sensor.pv_west_power
+            reduce: avg
+          name: West

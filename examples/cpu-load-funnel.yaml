@@ -1,0 +1,12 @@
+# The current load of five CPU cores as a funnel, the busiest on top.
+type: custom:hass-echarts-native-card
+echarts:
+  series:
+    - type: funnel
+      sort: descending
+      data:
+        - ha_entity: sensor.cpu_1
+        - ha_entity: sensor.cpu_2
+        - ha_entity: sensor.cpu_3
+        - ha_entity: sensor.cpu_4
+        - ha_entity: sensor.cpu_5
