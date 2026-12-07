@@ -81,3 +81,11 @@ images. Entity IDs used in the docs need a mock (an alias in `frontend/dev/mock-
 
 `npm run dev` serves all fixtures on <http://localhost:5178>. `?bundle=1` loads the production build like Home Assistant,
 `?example=<file>` renders one of `examples/`, `?recording=<name>&lang=de&dark=1` replays a recording.
+
+## Live demo
+
+`npm run demo` serves the live demo on <http://localhost:5180>: the card and its real editor (`src/editor.ts`) in a page that
+looks and works like a Home Assistant dashboard (`frontend/demo/`), with the mock data of the dev page. `frontend/demo/ha-elements.ts`
+stands in for the HA elements the editor uses (`ha-form`, `ha-entity-picker`, `ha-yaml-editor`, …); a new selector in the
+editor needs a case there. The dashboard starts with cards from `examples/`. `.github/workflows/demo.yml` builds it
+(`npm run demo:build`) and publishes it on GitHub Pages on every push to `main`.

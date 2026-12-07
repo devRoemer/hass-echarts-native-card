@@ -57,8 +57,10 @@ echarts:
       type: bar
       yAxisIndex: 1
       barWidth: 20
+      z: 3
       itemStyle:
-        color: green
+        color: "#43a047"
+        opacity: 0.85
       data:
         ha_entity: sensor.heat_pump_spread
         fill: last

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f2f4f9" />
+    <meta name="description" content="Live demo of ECharts Native Card for Home Assistant: edit charts with the card's own editor and see them update, with simulated sensors." />
+    <title>ECharts Native Card · Live demo</title>
+    <link rel="icon" href="../../custom_components/hass_echarts_native_card/brand/icon.png" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        font-family: Roboto, "Noto Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+        background: #f2f4f9;
+        background: var(--primary-background-color, #f2f4f9);
+      }
+      @media (prefers-color-scheme: dark) {
+        html:not([data-theme]) body {
+          background: #111;
+        }
+      }
+      #boot {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        color: #888;
+        font-size: 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="boot">Loading…</div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

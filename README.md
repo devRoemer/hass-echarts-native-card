@@ -12,6 +12,10 @@ data.
 
 The configuration of every card in this picture is in [frontend/dev/showcase.ts](frontend/dev/showcase.ts).
 
+**[Try the live demo](https://devroemer.github.io/hass-echarts-native-card/)**: a Home Assistant dashboard in your browser with
+simulated sensors. Edit the charts with the card's own editor (or in YAML) and watch the preview update, like in Home
+Assistant. Nothing to install, and your changes stay in your browser.
+
 ### Why this card?
 
 Home Assistant's own charts use ECharts, but they only show what the history and statistics cards offer. This card

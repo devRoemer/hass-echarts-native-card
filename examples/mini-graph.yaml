@@ -1,0 +1,46 @@
+# Like mini-graph-card: the name and the current value on top, the 2-hour averages as a smooth line with points along the bottom edge of the card, no axes.
+type: custom:hass-echarts-native-card
+span: 24h
+echarts:
+  title:
+    - text: House power
+    - text:
+        ha_entity: sensor.house_power
+      top: 24
+      textStyle:
+        fontSize: 30
+        color: var(--primary-text-color)
+  grid:
+    left: 0
+    right: 0
+    top: 72
+    bottom: 8
+  # The line from its first to its last point, from edge to edge of the card.
+  xAxis:
+    show: false
+    min: dataMin
+    max: dataMax
+  yAxis:
+    show: false
+    scale: true
+  series:
+    - type: line
+      smooth: true
+      showSymbol: true
+      symbol: circle
+      symbolSize: 8
+      lineStyle:
+        width: 4
+        color: "#448aff"
+      itemStyle:
+        color: var(--card-background-color)
+        borderColor: "#448aff"
+        borderWidth: 2
+      areaStyle:
+        color: "#448aff"
+        opacity: 0.15
+      data:
+        ha_entity: sensor.house_power
+        group:
+          every: 2h
+          func: avg

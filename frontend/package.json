@@ -5,6 +5,8 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "dev": "vite --config vite.dev.config.ts",
+    "demo": "vite --config vite.demo.config.ts",
+    "demo:build": "vite build --config vite.demo.config.ts",
     "test": "vitest run --coverage",
     "test:e2e": "playwright test",
     "test:all": "npm test && npm run test:e2e",
@@ -16,9 +18,18 @@
     "lit": "^3.3.3"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-yaml": "^6.1.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@fontsource/roboto": "^5.1.0",
+    "@lezer/highlight": "^1.2.5",
+    "@mdi/js": "^7.4.47",
     "@playwright/test": "^1.65.1",
     "@types/node": "^22.20.7",
     "@vitest/coverage-v8": "^3.2.7",
+    "codemirror": "^6.0.1",
     "echarts": "^6.1.0",
     "happy-dom": "^15.11.7",
     "typescript": "^5.9.3",
