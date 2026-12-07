@@ -1,6 +1,7 @@
 // Builds the final ECharts option: references resolved, then "we only fill what is empty".
 
 import { formatAxisTime, formatNumber, formatState, formatTooltipTime, formatValue, precisionOf, unitOf } from "./format";
+import { localize } from "./localize";
 import { fillPath } from "./merge";
 import { combineValues } from "./pipeline/combine";
 import { pivotRows } from "./pipeline/pivot";
@@ -40,6 +41,8 @@ export interface BuildContext {
   extent?: { start: number; end: number };
   /** The chart has a dataZoom over time: the card keeps its window (startValue/endValue) at `range`. */
   zoom?: boolean;
+  /** The toolbox's zoom in and out buttons: the window around its middle, `factor` times as long. */
+  zoomBy?: (factor: number) => void;
   /** The chart as drawn now, for the tooltip (data updates merge new data into the chart after buildOptions). */
   live?: LiveChart;
   transforms: Map<FoundRef, (x: unknown, t: number, hass: unknown) => unknown>;
@@ -391,8 +394,8 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
   if (cartesian && user.grid === undefined) {
     const title = asArray(user.title).some((t: any) => t?.text);
     user.grid = {
-      left: 8,
-      right: 16,
+      left: 10,
+      right: 15,
       top: title ? 40 : toolbox ? 36 : 16,
       bottom: user.legend !== undefined && user.legend?.show !== false ? 36 : 8,
       outerBoundsMode: "same",
@@ -450,7 +453,20 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
       // would only start at its first point inside the window. The data around the window stays drawn instead.
       fillPath(z, "filterMode", "none");
     }
-    fillPath(user, "toolbox", { right: 8, top: 0, feature: { dataZoom: { yAxisIndex: "none" }, restore: {}, saveAsImage: {} } });
+    // Zoom in and out are the card's own buttons (ECharts has none): a magnifier with a plus or minus.
+    const magnifier = "path://M3,10A7,7 0 1,1 17,10A7,7 0 1,1 3,10Z M15,15L21,21 M7,10H13";
+    const button = (title: string, icon: string, factor: number) => ({ show: true, title, icon, onclick: () => ctx.zoomBy?.(factor) });
+    fillPath(user, "toolbox", {
+      right: 8,
+      top: 0,
+      feature: {
+        dataZoom: { yAxisIndex: "none" },
+        myZoomIn: button(localize(hass, "toolbox.zoom_in"), `${magnifier} M10,7V13`, 0.5),
+        myZoomOut: button(localize(hass, "toolbox.zoom_out"), magnifier, 2),
+        restore: {},
+        saveAsImage: {},
+      },
+    });
   }
 
   // The points of time series are the card's own numbers, without var(): they are left out of the walk, which would
@@ -567,13 +583,31 @@ export function axisTooltip(params: unknown, series: unknown[], header?: unknown
   );
 }
 
+/** Ticks closer to an end of the time axis than this share of the span get no label. */
+const EDGE_LABEL_GAP = 0.08;
+
 /** The time axis: the span (or the zoom extent), labels and the tooltip's time in the HA language and time zone. */
 function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string): void {
   const range = ctx.extent ?? ctx.range;
+  const ownEdgeLabels = x.axisLabel?.showMinLabel === undefined && x.axisLabel?.showMaxLabel === undefined;
+  // Labels the card places itself (customValues) are all inside the axis: ECharts would hide the first and last of
+  // them with showMinLabel/showMaxLabel off.
+  const showEdgeLabels = () => {
+    if (!ownEdgeLabels) return;
+    x.axisLabel.showMinLabel = true;
+    x.axisLabel.showMaxLabel = true;
+  };
   if (range && x.min === undefined && x.max === undefined) {
     // The axis shows the span, not whatever the data happens to cover (gaps at the start stay visible).
     x.min = range.start;
     x.max = range.end;
+    // Exactly the span: ECharts 6 would widen it so bars at the edges fit whole (containShape), which leaves the
+    // lines short of the edges. Edge bars are cut off at the border instead.
+    fillPath(x, "containShape", false);
+    // No labels at the very start and end: they would be the odd times of the span's edges (16:15), and ECharts
+    // keeps room for half a label beyond the edge even when it hides one for overlapping.
+    fillPath(x, "axisLabel.showMinLabel", false);
+    fillPath(x, "axisLabel.showMaxLabel", false);
   }
   const tz = ctx.timeZone;
   const labels = ctx.range && !x.axisLabel?.formatter && !x.axisLabel?.customValues ? bucketLabels(ctx) : undefined;
@@ -583,6 +617,7 @@ function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string)
     const tip = new Intl.DateTimeFormat(locale, months ? { month: "long", year: "numeric", timeZone: tz } : { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: tz });
     fillPath(x, "axisLabel.customValues", labels.middles);
     fillPath(x, "axisTick.customValues", labels.starts);
+    showEdgeLabels();
     fillPath(x, "axisLabel.formatter", (v: number) => fmt.format(v));
     // Labels that would touch are left out.
     fillPath(x, "axisLabel.hideOverlap", true);
@@ -593,7 +628,16 @@ function fillTimeAxis(ctx: BuildContext, x: Record<string, any>, locale: string)
   // Like HA: times on short spans, dates at midnight and on long spans; in the HA time zone and 12/24 h setting.
   const length = ctx.range ? ctx.range.end - ctx.range.start : 86_400_000;
   const hour12 = uses12Hour(ctx.hass);
-  fillPath(x, "axisLabel.formatter", (v: number) => formatAxisTime(locale, tz, v, length, hour12));
+  // No text for ticks right at the ends of the axis: ECharts keeps room for their labels beyond the edge before it
+  // hides them for overlapping, which leaves a wide margin. The update sends this formatter along as the span moves.
+  const edge = length * EDGE_LABEL_GAP;
+  const lo = typeof x.min === "number" ? x.min : undefined;
+  const hi = typeof x.max === "number" ? x.max : undefined;
+  const atEdge = (v: number) => (lo !== undefined && v >= lo && v - lo < edge) || (hi !== undefined && v <= hi && hi - v < edge);
+  // Spans over 2 days are labeled with dates (formatAxisTime): ticks of whole days, or ECharts' ticks of hours would
+  // repeat each date.
+  if (x.axisLabel?.formatter === undefined && length > 2 * 86_400_000) fillPath(x, "minInterval", 86_400_000);
+  fillPath(x, "axisLabel.formatter", (v: number) => (atEdge(v) ? "" : formatAxisTime(locale, tz, v, length, hour12)));
   fillPath(x, "axisLabel.hideOverlap", true);
   fillPath(x, "axisPointer.label.formatter", (p: { value: number }) => formatTooltipTime(locale, tz, p.value, hour12));
 }
@@ -628,8 +672,14 @@ export function dataUpdate(options: Record<string, any>): Record<string, any> {
   const update: Record<string, any> = { series };
   const x = Array.isArray(options.xAxis) ? options.xAxis[0] : options.xAxis;
   if (x && typeof x === "object") {
-    const patch: Record<string, unknown> = { min: x.min, max: x.max };
-    if (x.axisLabel?.customValues) patch.axisLabel = { customValues: x.axisLabel.customValues };
+    const patch: Record<string, any> = { min: x.min, max: x.max };
+    // The label formatter knows the span's ends (no text at the edges): it moves along with them.
+    // So do the ticks of whole days, which come and go as zooming crosses 2 days.
+    if (typeof x.axisLabel?.formatter === "function") {
+      patch.axisLabel = { formatter: x.axisLabel.formatter };
+      patch.minInterval = x.minInterval ?? 0;
+    }
+    if (x.axisLabel?.customValues) patch.axisLabel = { ...patch.axisLabel, customValues: x.axisLabel.customValues };
     if (x.axisTick?.customValues) patch.axisTick = { customValues: x.axisTick.customValues };
     update.xAxis = [patch];
   }

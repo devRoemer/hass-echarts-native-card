@@ -1,0 +1,26 @@
+# Temperature and humidity on two axes (°C left, % right) with zoom: drag or pinch on the chart, or use the toolbox to zoom into a selection, zoom in and out, reset and download.
+type: custom:hass-echarts-native-card
+span: 24h
+echarts:
+  title:
+    text: Living room climate
+  dataZoom:
+    - type: inside
+  yAxis:
+    - min: 0
+    - min: 0
+      max: 100
+  series:
+    - name: Temperature
+      type: line
+      itemStyle:
+        color: "#c62828"
+      data:
+        ha_entity: sensor.living_room_temperature
+    - name: Humidity
+      type: line
+      yAxisIndex: 1
+      itemStyle:
+        color: "#0097a7"
+      data:
+        ha_entity: sensor.humidity

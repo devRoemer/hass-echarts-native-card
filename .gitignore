@@ -11,3 +11,4 @@ frontend/coverage/
 *.egg-info/
 .DS_Store
 frontend/dev/payload.txt
+frontend/demo-dist/

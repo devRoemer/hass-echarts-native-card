@@ -477,6 +477,26 @@ export class HassEChartsNativeCard extends LitElement {
     for (const source of this.sources.values()) source.trim(before);
   }
 
+  /**
+   * The toolbox's zoom in and out: the window around its middle, `factor` times as long. It never reaches past the end
+   * of the span, so zooming out grows into the past. Zooming out further than the data loaded so far stops at the
+   * axis extent; the next click goes on from there once the data is loaded.
+   */
+  private zoomBy(factor: number): void {
+    const win = this.chartWindow();
+    if (!win || !this.chart) return;
+    const middle = (win.min + win.max) / 2;
+    const half = ((win.max - win.min) * factor) / 2;
+    let start = middle - half;
+    let end = middle + half;
+    const last = this.range?.end;
+    if (last !== undefined && end > last) {
+      start -= end - last;
+      end = last;
+    }
+    this.chart.dispatchAction({ type: "dataZoom", startValue: start, endValue: end });
+  }
+
   /** The visible x window of the chart (after dataZoom). */
   private chartWindow(): { min: number; max: number } | undefined {
     const extent = this.chart?.getModel?.()?.getComponent?.("xAxis", 0)?.axis?.scale?.getExtent?.();
@@ -654,6 +674,7 @@ export class HassEChartsNativeCard extends LitElement {
       range,
       extent: range && pad ? { start: range.start - pad, end: Math.min(range.end + pad, Math.max(this.range!.end, range.end)) } : undefined,
       zoom: this.zoomable,
+      zoomBy: (factor) => this.zoomBy(factor),
       transforms: this.transforms,
       live: {
         series: () => this.shownSeries,

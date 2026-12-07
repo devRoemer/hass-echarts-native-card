@@ -12,6 +12,10 @@ data.
 
 The configuration of every card in this picture is in [frontend/dev/showcase.ts](frontend/dev/showcase.ts).
 
+**[Try the live demo](https://devroemer.github.io/hass-echarts-native-card/)**: a Home Assistant dashboard in your browser with
+simulated sensors. Edit the charts with the card's own editor (or in YAML) and watch the preview update, like in Home
+Assistant. Nothing to install, and your changes stay in your browser.
+
 ### Why this card?
 
 Home Assistant's own charts use ECharts, but they only show what the history and statistics cards offer. This card
@@ -445,7 +449,8 @@ echarts:
     - type: slider   # a slider below the chart, if you like
 ```
 
-A toolbox appears in the top right: zoom into a selection, undo, reset, and download.
+A toolbox appears in the top right: zoom into a selection, undo, zoom in, zoom out, reset, and download. Zoom in and
+out keep the middle of the window; zooming out stops at the end of the span and grows into the past.
 
 - **Zooming in** shows more detail: the card thins out the data for the visible window, not the whole span.
 - **Panning** (drag the chart or the slider) moves the window through time, also into the time before the span.
@@ -650,7 +655,7 @@ The card sets a few options so that charts look like Home Assistant out of the b
 | `series[].center`, `series[].radius` | pies with a legend: room for it below |
 | heatmaps (`pivot`) | the rows and columns as category axes, `visualMap` from the card background to the series color, numbers in the cells up to 12 columns, gaps in the card color |
 | `series[].renderItem`, `series[].encode` | a `custom` series with `func: range`: a band from minimum to maximum |
-| `dataZoom[].startValue`, `endValue`, `filterMode` and `toolbox` | with a `dataZoom` on the time axis: the window the card keeps, lines drawn through to the window edges (`none`), and zoom, reset and download buttons |
+| `dataZoom[].startValue`, `endValue`, `filterMode` and `toolbox` | with a `dataZoom` on the time axis: the window the card keeps, lines drawn through to the window edges (`none`), and zoom, zoom in, zoom out, reset and download buttons |
 | theme | text, axes, legend, tooltip and toolbox in the colors and font of your Home Assistant theme, also in dark mode; titles like HA's card headers (16 px, regular, secondary text color) |
 | locale | month and day names and the toolbox texts in your HA language |
 
