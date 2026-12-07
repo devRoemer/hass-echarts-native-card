@@ -70,6 +70,8 @@ export class HassEChartsNativeCard extends LitElement {
     sources: () => this.sources,
     changed: (settled) => {
       this.dirtyData = true;
+      // Values reduced over the window outside the series' data (a markLine at the average) are in the options.
+      if (this.refs.some((r) => hasSource(r) && !inSeriesData(r))) this.dirtyReduced = true;
       // A settled zoom or pan redraws right away, without waiting for the render throttle.
       if (settled) this.lastRender = 0;
       this.scheduleRender(true);
@@ -80,6 +82,8 @@ export class HassEChartsNativeCard extends LitElement {
   /** What the last hass offered this card (see sameHassInputs). */
   private hassInputs: unknown[] = [];
   private dirtyOptions = false;
+  /** The options hold values reduced from the data (outside the series' data): rebuilt, but at the data pace. */
+  private dirtyReduced = false;
   private dirtyData = false;
   /** The pending data change should show within RENDER_THROTTLE (first data, resize, zoom), not at the data pace. */
   private urgentData = false;
@@ -342,7 +346,7 @@ export class HassEChartsNativeCard extends LitElement {
       const source = createSource(() => this._hass!, r.ref, this.range, live, () => {
         this.dirtyData = true;
         // A value reduced from the span outside the series' data (a markLine at the average): not in a data update.
-        if ((r.kind === "number" || r.kind === "scalar") && !inSeriesData(r)) this.dirtyOptions = true;
+        if ((r.kind === "number" || r.kind === "scalar") && !inSeriesData(r)) this.dirtyReduced = true;
         // First data and statistics (polled at most every 5 minutes) show at once; live history at the data pace.
         const first = !shown;
         const urgent = first || !source.stepData;
@@ -575,9 +579,10 @@ export class HassEChartsNativeCard extends LitElement {
       if (this.chart && locale !== this.localeKey) this.disposeChart();
       // Flags are taken after the (possibly slow) ECharts load, so data that arrived meanwhile is included.
       const create = !this.chart;
-      const options = this.dirtyOptions;
+      const options = this.dirtyOptions || this.dirtyReduced;
       const data = this.dirtyData;
       this.dirtyOptions = false;
+      this.dirtyReduced = false;
       this.dirtyData = false;
       this.urgentData = false;
 

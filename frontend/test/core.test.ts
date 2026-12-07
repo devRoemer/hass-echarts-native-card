@@ -636,6 +636,18 @@ describe("calendar months and years", () => {
       const list = starts(every, from, 8).map(Date.parse);
       expect(list.every((t, i) => i === 0 || t > list[i - 1]), `${every} ${from}`).toBe(true);
     }
+    // Zones west of UTC resolve a skipped hour earlier, some zones change at midnight: every time still lies in the run
+    // that starts at or before it, and every run start is the start of its own run.
+    for (const [zone, day] of [["America/New_York", "2024-03-10"], ["America/Santiago", "2024-09-08"], ["America/Santiago", "2024-04-07"], ["Australia/Lord_Howe", "2024-10-06"]]) {
+      for (const every of ["2h", "3h", "12h"]) {
+        const b = makeBucketer(every, zone);
+        for (let t = Date.parse(`${day}T00:00:00Z`) - 86_400_000; t < Date.parse(`${day}T00:00:00Z`) + 2 * 86_400_000; t += 15 * 60_000) {
+          const start = b.start(t);
+          const next = b.next(start);
+          expect(start <= t && t < next && b.start(next) === next, `${zone} ${every} ${iso(t)}`).toBe(true);
+        }
+      }
+    }
   });
   it("day buckets run from local midnight to midnight, 25 hours on the night the clocks go back", () => {
     const b = makeBucketer("1d", "Europe/Berlin");

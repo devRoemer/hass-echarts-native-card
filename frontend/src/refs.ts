@@ -69,6 +69,10 @@ export function findRefs(echarts: Record<string, any>, defaults: Partial<DataRef
       } else {
         kind = TEXT_KEYS.includes(String(last)) ? "text" : "number";
       }
+      // Texts (a label, a title) always show the current state.
+      if (kind === "text" && value.reduce !== undefined) {
+        throw new ConfigError(`${formatPath(path)}.reduce`, "only applies to numbers (texts show the current state)");
+      }
       // Values outside the series (an axis end, a title) show the current state: nothing fetches a span for them.
       if ((kind === "number" || kind === "text") && path[0] !== "series") {
         if (value.reduce !== undefined) {

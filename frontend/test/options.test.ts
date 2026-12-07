@@ -410,6 +410,8 @@ describe("tooltip", () => {
     // Step lines: the value drawn there (end: held until the next point; start: the next one).
     expect([-5, 0, 4, 9, 10, 25].map((t) => nearestValue(data, t, "end"))).toEqual([undefined, "a", "a", "a", "b", "c"]);
     expect([0, 4, 10, 25].map((t) => nearestValue(data, t, "start"))).toEqual(["a", "b", "b", undefined]);
+    // A step end line that ended: nothing after more than the gap before its last point.
+    expect(nearestValue(data, 35, "end")).toBeUndefined();
     expect(nearestValue([[5, 1]], 5)).toBe(1);
     expect(nearestValue([[5, 1]], 6)).toBeUndefined();
     expect(nearestValue([], 1)).toBeUndefined();
@@ -472,6 +474,9 @@ describe("live references", () => {
     expect(options.series[0].data.map((d: any) => d.value)).toEqual([5, 55]);
   });
   it("formats values deeper in a series with the unit they share, plain numbers when units differ", () => {
+    // A markLine with an entity of its own does not give the static values its unit.
+    const marked = build({ series: [{ type: "line", data: [[0, 5], [1, 6]], markLine: { data: [{ yAxis: { ha_entity: "sensor.t" } }] } }] }).options;
+    expect(marked.series[0].tooltip?.valueFormatter).toBeUndefined();
     const same = build({ series: [{ type: "radar", data: [{ value: [{ ha_entity: "sensor.t" }, { ha_entity: "sensor.t" }] }] }] }).options;
     expect(same.series[0].tooltip.valueFormatter(21.4985)).toBe("21,5 °C");
     const mixed = build({ series: [{ type: "radar", data: [{ value: [{ ha_entity: "sensor.t" }, { ha_entity: "sensor.h" }] }] }] }).options;
@@ -525,6 +530,8 @@ describe("live references", () => {
   it("rejects reduce and fetched sources for values outside the series (they show the current state)", () => {
     expect(() => findRefs({ yAxis: { max: { ha_entity: "sensor.t", reduce: "max" } }, series: [] }, {})).toThrow(/yAxis\.max\.reduce/);
     expect(() => findRefs({ title: { text: { ha_entity: "sensor.t", source: "state", map: "EVAL:(x) => x" } }, series: [] }, {})).toThrow(/title\.text\.source/);
+    // A text in a series (a label) shows the current state too.
+    expect(() => findRefs({ series: [{ label: { text: { ha_entity: "sensor.t", reduce: "avg" } } }] }, {})).toThrow(/series\[0\]\.label\.text\.reduce/);
   });
   it("labels each value of a candle and a box in the tooltip", () => {
     const candle = build({ series: [{ type: "candlestick", data: { ha_entity: "sensor.t", group: { every: "1d", func: "ohlc" } } }] }).options.series[0];

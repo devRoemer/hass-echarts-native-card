@@ -133,6 +133,22 @@ test("a changed live value in a series but outside its data (a markLine) updates
   expect(await line()).not.toBe(y0);
 });
 
+test("a markLine at the average of the window follows zoom", async ({ page }) => {
+  await openHarness(page);
+  const { index } = await mount(page, {
+    span: "24h",
+    echarts: { dataZoom: [{ type: "inside" }], series: [{ data: { ha_entity: "sensor.power" }, markLine: { data: [{ yAxis: { ha_entity: "sensor.power", reduce: "avg" } }] } }] },
+  });
+  await settle(page, index);
+  const line = () => page.evaluate((i) => (window as any).__mounted[i].el.chart.getOption().series[0].markLine.data[0].yAxis, index);
+  const before = await line();
+  const { max } = await xWindow(page, index);
+  await page.evaluate(([i, s, e]) => (window as any).__mounted[i].el.chart.dispatchAction({ type: "dataZoom", startValue: s, endValue: e }), [index, max - 3_600_000, max] as const);
+  await page.clock.runFor(300);
+  await settle(page, index);
+  expect(await line()).not.toBe(before);
+});
+
 test("legend selection survives a full options update", async ({ page }) => {
   await openHarness(page);
   const { index } = await mount(page, {

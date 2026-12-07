@@ -165,16 +165,27 @@ export function startOfDays(ts: number, n: number, timeZone: string): number {
  */
 export function startOfHours(ts: number, n: number, timeZone: string): number {
   const p = zonedParts(ts, timeZone);
-  const start = zonedToInstant(p.year, p.month, p.day, Math.floor(p.hour / n) * n, 0, timeZone);
-  // A run start that does not exist that day (skipped by DST) resolves to after `ts`: the run before it.
-  return start <= ts ? start : zonedToInstant(p.year, p.month, p.day, Math.floor(p.hour / n) * n - n, 0, timeZone);
+  const start = wallHour(p.year, p.month, p.day, Math.floor(p.hour / n) * n, timeZone);
+  return start <= ts ? start : wallHour(p.year, p.month, p.day, Math.floor(p.hour / n) * n - n, timeZone);
 }
 
 export function nextHours(b: number, n: number, timeZone: string): number {
   const p = zonedParts(b, timeZone);
-  const next = startOfHours(zonedToInstant(p.year, p.month, p.day, Math.floor(p.hour / n) * n + n, 0, timeZone), n, timeZone);
+  const next = wallHour(p.year, p.month, p.day, Math.floor(p.hour / n) * n + n, timeZone);
   // The repeated hour of the change back to winter time names two instants: never step back or stand still.
   return next > b ? next : b + n * 3_600_000;
+}
+
+/**
+ * The instant a wall-clock hour starts. An hour skipped by DST (02:00 on the change to summer time, or midnight in
+ * zones that change then) starts when the clock jumps over it, whichever way the zone resolves the missing time.
+ */
+function wallHour(y: number, mo: number, d: number, h: number, timeZone: string): number {
+  const at = zonedToInstant(y, mo, d, h, 0, timeZone);
+  const p = zonedParts(at, timeZone);
+  // Resolved to an earlier wall time (zones west of UTC): forward by what is missing, to the jump.
+  const missing = Date.UTC(y, mo - 1, d, h) - Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+  return missing > 0 ? at + missing : at;
 }
 
 /** The same wall-clock time `n` days later: 23 or 25 hours per day over a DST change. */

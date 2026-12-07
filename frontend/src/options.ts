@@ -307,7 +307,8 @@ export function alignStacks(series: unknown[], bySeries: Map<number, FoundRef>):
     for (const i of members) {
       const s = series[i] as Record<string, any>;
       const own = new Map((s.data as Point[]).map((p) => [p[0], p[1]]));
-      if (own.size === times.length) continue;
+      // Every timestamp once already (duplicates count as missing ones).
+      if (own.size === times.length && (s.data as Point[]).length === times.length) continue;
       const group = bySeries.get(i)!.ref.group;
       const held = !group?.every || group.func === "raw";
       // Before its first point a series has no state to hold.
@@ -419,7 +420,8 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
     if (!r && !itemRefs.length) {
       // Values deeper in the series (radar points, treemap tiles, sankey links): with the unit and precision of
       // their entities when they share a unit, else as a plain number.
-      const deep = ctx.refs.filter((x) => x.kind === "number" && x.path[0] === "series" && x.path[1] === i);
+      // Only values in its data: a markLine or gauge max with an entity of its own does not set the unit of the values.
+      const deep = ctx.refs.filter((x) => x.kind === "number" && x.path[0] === "series" && x.path[1] === i && x.path[2] === "data");
       if (!deep.length) return;
       const units = new Set(deep.map((x) => unitOf(hass.states[x.ref.entities[0]], x.ref.attribute)));
       const shared = units.size === 1 ? deep[0] : undefined;
@@ -646,6 +648,9 @@ export function nearestValue(data: unknown, time: number, step?: unknown): unkno
   // next value from the previous point on.
   if ((step === "end" || step === "start" || step === true) && time < x(0)) return undefined;
   if (step === "end" && x(lo) > time) return data[lo - 1][1];
+  // Past the last point a step end line ends like any other: after more than the gap before it.
+  const n = data.length - 1;
+  if (step === "end" && time > x(n) && n > 0 && time - x(n) > x(n) - x(n - 1)) return undefined;
   if ((step === "start" || step === true) && x(lo) < time) return undefined;
   if (step === "end" || step === "start" || step === true) return data[lo][1];
   const k = lo > 0 && Math.abs(x(lo - 1) - time) <= Math.abs(x(lo) - time) ? lo - 1 : lo;
