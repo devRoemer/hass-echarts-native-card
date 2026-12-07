@@ -4,7 +4,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { localize } from "../src/localize";
 import { GestureGuard } from "../src/actions";
-import { applyDataValues, dataValues, hexToRgb, seriesKind, spanValue, withKind } from "../src/editor";
+import { applyDataValues, dataValues, gaugeScale, hexToRgb, seriesKind, spanValue, toTimeSeries, toValueChart, withKind, withoutAxes } from "../src/editor";
+import { validateConfig } from "../src/config";
 
 /** Scripts the loader adds; not inserted, so happy-dom does not fetch them. Tests fire load/error themselves. */
 let scripts: HTMLScriptElement[] = [];
@@ -260,9 +261,9 @@ describe("editor", () => {
     });
     const rows = el.shadowRoot.querySelectorAll(".row");
     expect(rows).toHaveLength(2);
-    expect(rows[0].querySelector("ha-form").data).toMatchObject({ entity: "sensor.a", name: "Old", type: "line", group_every: "1h", group_func: "avg" });
+    expect(rows[0].querySelector("ha-form").data).toMatchObject({ entity: ["sensor.a"], name: "Old", type: "line", stack: false, group_every: "Every 1h", group_func: "avg" });
     const typeField = rows[0].querySelector("ha-form").schema[1].schema[1];
-    expect(typeField.selector.select.options.map((o: any) => o.value)).toEqual(["line", "area", "bar", "scatter"]);
+    expect(typeField.selector.select.options.map((o: any) => o.value)).toEqual(["line", "area", "step", "smooth", "bar", "scatter", "boxplot", "candlestick", "pie", "donut", "gauge", "funnel"]);
     expect(rows[1].textContent).toContain("edit it in YAML");
     const yaml = el.shadowRoot.querySelector("ha-yaml-editor");
     yaml.setValue = vi.fn();
@@ -278,6 +279,200 @@ describe("editor", () => {
     expect(seriesKind({ type: "candlestick" })).toBe("candlestick");
     expect(withKind({ type: "line", areaStyle: { opacity: 0.3 }, name: "a" }, "area")).toEqual({ type: "line", areaStyle: { opacity: 0.3 }, name: "a" });
     expect(withKind({ type: "line", areaStyle: {} }, "bar")).toEqual({ type: "bar" });
+  });
+
+  it("draws steps and smooth lines, and gives box plots and candlesticks their grouping", () => {
+    const data = { ha_entity: "sensor.t" };
+    expect(withKind({ data }, "step")).toEqual({ type: "line", step: "end", data });
+    expect(seriesKind(withKind({ data }, "step"))).toBe("step");
+    // A filled step or smooth line is named by its line.
+    expect(seriesKind({ type: "line", step: "end", areaStyle: {} })).toBe("step");
+    expect(seriesKind({ type: "line", smooth: true, areaStyle: {} })).toBe("smooth");
+    expect(withKind({ type: "line", step: "end", data }, "smooth")).toEqual({ type: "line", smooth: true, data });
+    // A stack stays from line to bar (stacked areas, stacked bars), not on points.
+    expect(withKind({ type: "line", areaStyle: {}, stack: "total", data }, "bar")).toEqual({ type: "bar", stack: "total", data });
+    expect(withKind({ type: "bar", stack: "total", data }, "scatter")).toEqual({ type: "scatter", data });
+    expect(seriesKind({ type: "bar", stack: "x" })).toBe("bar");
+    const box = withKind({ data }, "boxplot");
+    expect(box).toEqual({ type: "boxplot", data: { ...data, group: { every: "1d", func: "box" } } });
+    expect(withKind({ data: { ...data, group: { every: "1h", func: "max" } } }, "candlestick").data.group).toEqual({ every: "1h", func: "ohlc" });
+    // Back to one value per point: the interval stays, as an average.
+    expect(withKind(box, "line")).toEqual({ type: "line", data: { ...data, group: { every: "1d", func: "avg" } } });
+    for (const kind of ["step", "smooth", "boxplot", "candlestick"]) {
+      expect(() => validateConfig({ type: "x", echarts: { series: [withKind({ data }, kind)] } }), kind).not.toThrow();
+    }
+  });
+
+  it("moves rows up and down; an open row stays open", async () => {
+    const a = { data: { ha_entity: "sensor.a" } };
+    const b = { data: { ha_entity: "sensor.b" } };
+    const c = { data: { ha_entity: "sensor.c" } };
+    const { el, events } = await editor({ type: "x", echarts: { series: [a, b, c] } });
+    const ups = el.shadowRoot.querySelectorAll("ha-icon-button.up");
+    const downs = el.shadowRoot.querySelectorAll("ha-icon-button.down");
+    expect(ups[0].disabled).toBe(true);
+    expect(downs[2].disabled).toBe(true);
+    el.open = new Set([0]);
+    downs[0].click();
+    expect(events.at(-1).echarts.series).toEqual([b, a, c]);
+    expect([...el.open]).toEqual([1]);
+    el.setConfig(events.at(-1));
+    await el.updateComplete;
+    el.shadowRoot.querySelectorAll("ha-icon-button.up")[2].click();
+    expect(events.at(-1).echarts.series).toEqual([b, c, a]);
+    // Pie slices move inside the pie; a single row has nothing to move.
+    const pie = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [{ ha_entity: "sensor.a" }, { ha_entity: "sensor.b" }] }] } });
+    pie.el.shadowRoot.querySelector("ha-icon-button.down").click();
+    expect(pie.events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.b" }, { ha_entity: "sensor.a" }]);
+    const one = await editor({ type: "x", echarts: { series: [a] } });
+    expect(one.el.shadowRoot.querySelector("ha-icon-button.up")).toBeNull();
+  });
+
+  it("moves a row dragged with HA's ha-sortable to where it was dropped", async () => {
+    const [a, b, c] = ["sensor.a", "sensor.b", "sensor.c"].map((ha_entity) => ({ data: { ha_entity } }));
+    const { el, events } = await editor({ type: "x", echarts: { series: [a, b, c] } });
+    el.open = new Set([0, 1]);
+    el.rowMoved(new CustomEvent("item-moved", { detail: { oldIndex: 0, newIndex: 2 } }));
+    expect(events.at(-1).echarts.series).toEqual([b, c, a]);
+    expect([...el.open].sort()).toEqual([0, 2]);
+    // By keyboard: the arrow keys on the handle move the row.
+    el.handleKey(0, new KeyboardEvent("keydown", { key: "ArrowDown" }));
+    expect(events.at(-1).echarts.series).toEqual([c, b, a]);
+    el.handleKey(0, new KeyboardEvent("keydown", { key: "ArrowUp" }));
+    expect(events).toHaveLength(2);
+  });
+
+  it("adds into a shared stack, keeps stack names, notes series a chart of values does not list", async () => {
+    const stacked = { type: "bar", stack: "power", data: { ha_entity: "sensor.a" } };
+    const { el, events } = await editor({ type: "x", echarts: { series: [stacked] } });
+    el.shadowRoot.querySelector("ha-entity-picker.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.b" } }));
+    expect(events.at(-1).echarts.series[1]).toEqual({ type: "bar", stack: "power", data: { ha_entity: "sensor.b" } });
+    expect(el.shadowRoot.querySelector(".row").secondary).toContain("(power)");
+    const gauge = await editor({ type: "x", echarts: { series: [{ type: "gauge", data: [{ ha_entity: "sensor.a" }] }, { type: "line", data: [1, 2] }] } });
+    expect(gauge.el.shadowRoot.querySelector(".hidden-series").textContent).toContain("Series 2 (Line)");
+  });
+
+  it("warns that form changes replace YAML with an error; titles in a list stay YAML", async () => {
+    const { el } = await editor({ type: "x", echarts: { title: [{ text: "A" }, { text: "B" }], series: [] } });
+    const warning = el.shadowRoot.querySelector(".yaml-invalid");
+    expect(warning.hidden).toBe(true);
+    el.optionsChanged(new CustomEvent("value-changed", { detail: { value: undefined, isValid: false } }));
+    await el.updateComplete;
+    expect(warning.hidden).toBe(false);
+    expect(el.shadowRoot.querySelector("ha-form.chart").hidden).toBe(true);
+  });
+
+  it("stacks series with a switch, combines several entities, reduces slices from the span", async () => {
+    const { el, events } = await editor({ type: "x", echarts: { series: [{ type: "bar", data: { ha_entity: "sensor.a" } }, { type: "scatter", data: { ha_entity: "sensor.b" } }] } });
+    const forms = el.shadowRoot.querySelectorAll(".row ha-form");
+    // Points cannot be stacked: no switch.
+    expect(forms[1].schema.some((f: any) => f.name === "stack")).toBe(false);
+    forms[0].dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...forms[0].data, stack: true } } }));
+    expect(events.at(-1).echarts.series[0]).toEqual({ type: "bar", stack: "total", data: { ha_entity: "sensor.a" } });
+    el.setConfig(events.at(-1));
+    await el.updateComplete;
+    const stacked = el.shadowRoot.querySelector(".row ha-form");
+    expect(el.shadowRoot.querySelector("ha-expansion-panel.row").secondary).toBe("Bars, stacked");
+    // A second entity makes a list (combined); back to one, a plain entity again.
+    stacked.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...stacked.data, entity: ["sensor.a", "sensor.c"] } } }));
+    expect(events.at(-1).echarts.series[0].data).toEqual({ ha_entity: ["sensor.a", "sensor.c"] });
+    stacked.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...stacked.data, entity: ["sensor.c"], stack: false } } }));
+    expect(events.at(-1).echarts.series[0]).toEqual({ type: "bar", data: { ha_entity: "sensor.c" } });
+    // A slice: the current value, or reduced from the span; the chart's kind is one field above the slices.
+    const pie = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [{ ha_entity: "sensor.a" }] }] } });
+    const slice = pie.el.shadowRoot.querySelector(".row ha-form");
+    const reduce = slice.schema.slice(2).find((f: any) => f.name === "reduce");
+    expect(reduce.selector.select.options.map((o: any) => o.value)).toEqual(["last", "avg", "min", "max", "sum"]);
+    slice.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...slice.data, reduce: "avg" } } }));
+    expect(pie.events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a", reduce: "avg" }]);
+    pie.el.shadowRoot.querySelector("ha-form.kind").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { type: "funnel" } } }));
+    expect(pie.events.at(-1).echarts.series[0].type).toBe("funnel");
+    pie.el.shadowRoot.querySelector("ha-form.kind").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { type: "bar" } } }));
+    expect(pie.events.at(-1).echarts.series).toEqual([{ type: "bar", data: { ha_entity: "sensor.a" } }]);
+  });
+
+  it("keeps the entity when its field is cleared; box plots only pick the interval", async () => {
+    const { el, events } = await editor({ type: "x", echarts: { series: [{ type: "boxplot", data: { ha_entity: "sensor.a", group: { every: "1d", func: "box" } } }] } });
+    const form = el.shadowRoot.querySelector(".row ha-form");
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, entity: undefined, name: "Out" } } }));
+    expect(events.at(-1).echarts.series[0]).toMatchObject({ name: "Out", data: { ha_entity: "sensor.a" } });
+    const names = JSON.stringify(form.schema);
+    expect(names).not.toContain('"group_func"');
+    const every = form.schema.flatMap((f: any) => f.schema ?? [f]).find((f: any) => f.name === "group_every");
+    expect(every.selector.select.options.map((o: any) => o.value)).toEqual(["Every 5m", "Every 15m", "Every 1h", "Every 1d", "Every 1w", "Every 1mo"]);
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, group_every: "1w" } } }));
+    expect(events.at(-1).echarts.series[0].data.group).toEqual({ every: "1w", func: "box" });
+  });
+
+  it("turns the series into a chart of values (one item each) and back", () => {
+    const series = [
+      { type: "line", name: "Living", itemStyle: { color: "#ff0000" }, data: { ha_entity: "sensor.a", attribute: "power", group: { every: "1h", func: "avg" }, offset: "-1d" } },
+      { type: "bar", data: { ha_entity: "sensor.b" } },
+    ];
+    const donut = toValueChart(series, "donut");
+    // A slice is one value: grouping and time shift (which its row does not show) go, the rest of the reference stays.
+    expect(donut).toEqual([
+      {
+        type: "pie",
+        radius: ["40%", "70%"],
+        data: [{ value: { ha_entity: "sensor.a", attribute: "power" }, name: "Living", itemStyle: { color: "#ff0000" } }, { ha_entity: "sensor.b" }],
+      },
+    ]);
+    expect(seriesKind(donut[0])).toBe("donut");
+    expect(() => validateConfig({ type: "x", echarts: { series: donut } })).not.toThrow();
+    for (const kind of ["pie", "gauge", "funnel"]) expect(() => validateConfig({ type: "x", echarts: { series: toValueChart(series, kind) } }), kind).not.toThrow();
+    expect(toTimeSeries(donut, "bar")).toEqual([
+      { type: "bar", name: "Living", itemStyle: { color: "#ff0000" }, data: { ha_entity: "sensor.a", attribute: "power" } },
+      { type: "bar", data: { ha_entity: "sensor.b" } },
+    ]);
+  });
+
+  it("conversions leave configs the card accepts: bands, heatmaps, pairs, fixed slices, color scales", () => {
+    // A range band drawn as a line or area: one value per interval again.
+    const band = { type: "custom", data: { ha_entity: "sensor.a", group: { every: "1d", func: "range" } } };
+    for (const kind of ["line", "area"]) {
+      const s = withKind(band, kind);
+      expect(s.data.group).toEqual({ every: "1d", func: "avg" });
+      expect(() => validateConfig({ type: "x", echarts: { series: [s] } }), kind).not.toThrow();
+    }
+    // A heatmap row and a scatter of pairs as a pie: days as rows and the x entity go.
+    const heat = [{ type: "heatmap", data: { ha_entity: "sensor.a", group: { every: "1h" }, pivot: "day" } }];
+    const pair = [{ type: "scatter", data: { ha_entity: "sensor.a", x: { ha_entity: "sensor.b" } } }];
+    expect(toValueChart(heat, "pie")[0].data).toEqual([{ ha_entity: "sensor.a" }]);
+    expect(toValueChart(pair, "pie")[0].data).toEqual([{ ha_entity: "sensor.a" }]);
+    // A slice with a fixed value has no history: it does not become a series of nothing.
+    const fixed = [{ type: "pie", data: [{ value: 5, name: "static" }, { ha_entity: "sensor.a" }] }];
+    expect(toTimeSeries(fixed, "line")).toEqual([{ type: "line", data: { ha_entity: "sensor.a" } }]);
+    // A heatmap's color scale would recolor the slices.
+    const echarts = { visualMap: { min: 0, max: 10 }, series: [] };
+    withoutAxes(echarts);
+    expect(echarts).toEqual({ series: [] });
+  });
+
+  it("drops axes, zoom and the axis tooltip when the chart becomes a chart of values; a gauge gets a scale that fits", async () => {
+    const { el, events } = await editor({
+      type: "x",
+      echarts: { xAxis: { type: "time" }, yAxis: [{}, {}], dataZoom: [{ type: "slider" }], tooltip: { trigger: "axis" }, series: [{ data: { ha_entity: "sensor.a" } }, { data: { ha_entity: "sensor.b" } }] },
+    });
+    el.hass = { states: { "sensor.a": { state: "110", attributes: { unit_of_measurement: "W" } }, "sensor.b": { state: "40", attributes: { unit_of_measurement: "W" } } } };
+    el.shadowRoot.querySelector(".row ha-form").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.a", type: "gauge" } } }));
+    expect(events.at(-1).echarts).toEqual({ series: [{ type: "gauge", max: 200, data: [{ ha_entity: "sensor.a" }, { ha_entity: "sensor.b" }] }] });
+    expect(gaugeScale([{ state: "55", attributes: { unit_of_measurement: "%" } }])).toEqual({});
+    expect(gaugeScale([{ state: "50" }])).toEqual({});
+    expect(gaugeScale([{ state: "2300" }, undefined])).toEqual({ max: 5000 });
+    // Below zero: a start below the value, the end stays at 100 unless a value needs more.
+    expect(gaugeScale([{ state: "-15" }, { state: "20" }])).toEqual({ min: -25 });
+    expect(gaugeScale([{ state: "-300" }, { state: "900" }])).toEqual({ min: -500, max: 2000 });
+    // A needle that sums over the span is not scaled from the current state.
+    const reduced = await editor({ type: "x", echarts: { series: [{ data: { ha_entity: "sensor.a" } }] } });
+    reduced.el.hass = { states: { "sensor.a": { state: "3000", attributes: {} } } };
+    reduced.el.setConfig({ type: "x", echarts: { series: [{ type: "pie", data: [{ ha_entity: "sensor.a", reduce: "sum" }] }] } });
+    await reduced.el.updateComplete;
+    reduced.el.shadowRoot.querySelector("ha-form.kind").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { type: "gauge" } } }));
+    expect(reduced.events.at(-1).echarts.series[0]).toEqual({ type: "gauge", data: [{ ha_entity: "sensor.a", reduce: "sum" }] });
+    const tooltip = { tooltip: { trigger: "axis", confine: true } };
+    withoutAxes(tooltip);
+    expect(tooltip).toEqual({ tooltip: { confine: true } });
   });
 
   it("adds a series for the entity picked below the list, drawn like the others, and removes series", async () => {
@@ -305,12 +500,17 @@ describe("editor", () => {
         type: "grid",
         name: "",
         column_min_width: "120px",
+        // The kind of the whole chart is one field above the rows, not one per slice.
         schema: [
           { name: "name", selector: { text: {} } },
           { name: "color", selector: { color_rgb: {} } },
         ],
       },
     ]);
+    expect(el.shadowRoot.querySelector(".series .label").textContent).toBe("Values");
+    const kindForm = el.shadowRoot.querySelector("ha-form.kind");
+    expect(kindForm.data).toEqual({ type: "donut" });
+    expect(form.data.reduce).toBe("last");
     form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: ["sensor.a", "sensor.c"] } } }));
     expect(events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: ["sensor.a", "sensor.c"], combine: "sum" }]);
     el.setConfig(events.at(-1));
@@ -368,9 +568,22 @@ describe("editor", () => {
     expect(root.querySelectorAll(".row")[1].textContent).toContain("Datenreihe 2: kein ha_entity");
     const form = root.querySelector(".row ha-form");
     expect(form.computeLabel({ name: "type" })).toBe("Darstellen als");
-    expect(form.schema[1].schema[1].selector.select.options.map((o: any) => o.label)).toEqual(["Linie", "Fläche", "Balken", "Punkte"]);
+    expect(form.schema[1].schema[1].selector.select.options.map((o: any) => o.label)).toEqual([
+      "Linie",
+      "Fläche",
+      "Stufen",
+      "Glatte Linie",
+      "Balken",
+      "Punkte",
+      "Boxplot",
+      "Kerzen",
+      "Kreis (ganzes Diagramm)",
+      "Ring (ganzes Diagramm)",
+      "Tacho (ganzes Diagramm)",
+      "Trichter (ganzes Diagramm)",
+    ]);
     const options = root.querySelector("ha-form.options");
-    expect(options.computeLabel({ name: "span" })).toBe("Zeitraum (z. B. 24h, 7d)");
+    expect(options.computeLabel({ name: "span" })).toBe("Zeitraum");
     expect(options.schema[1].schema[1].selector.select.options[0].label).toBe("Wie in meinem Profil");
     expect(options.computeLabel({ name: "more" })).toBe("Weitere Kartenoptionen");
     expect(el.formData).toMatchObject({ span: "Letzte 24h", refresh: "Live" });
@@ -409,7 +622,7 @@ describe("editor", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).not.toContain("edit it in YAML");
     const form = rows[0].querySelector("ha-form");
-    expect(form.data).toEqual({ entity: "sensor.a", name: "", attribute: "", fill: "null" });
+    expect(form.data).toEqual({ entity: ["sensor.a"], name: "", attribute: "", fill: "null", reduce: "last" });
     form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.a", name: "Humidity" } } }));
     expect(events.at(-1).echarts.series).toEqual([{ type: "gauge", min: 0, max: 100, data: [{ value: { ha_entity: "sensor.a" }, name: "Humidity" }] }]);
     el.setConfig(events.at(-1));
@@ -424,7 +637,7 @@ describe("editor", () => {
     expect(events.at(-1).echarts.series).toHaveLength(1);
     expect(events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a" }, { ha_entity: "sensor.b" }]);
     const funnel = await editor({ type: "x", echarts: { series: [{ type: "funnel", data: [{ name: "Grid", value: { ha_entity: "sensor.a" } }] }] } });
-    expect(funnel.el.shadowRoot.querySelector(".row ha-form").data).toMatchObject({ entity: "sensor.a", name: "Grid" });
+    expect(funnel.el.shadowRoot.querySelector(".row ha-form").data).toMatchObject({ entity: ["sensor.a"], name: "Grid" });
   });
 
   it("shows source and grouping per series, the rarely needed data fields under More", async () => {
@@ -439,16 +652,18 @@ describe("editor", () => {
     });
     const forms = el.shadowRoot.querySelectorAll(".row ha-form");
     // The data fields follow entity and the name/type/color line.
-    const fields = (form: any) => form.schema.slice(2);
+    // The data fields: after entity, the name/type/color line and the stacking switch.
+    const fields = (form: any) => form.schema.slice(2).filter((f: any) => f.name !== "stack");
     const flat = (list: any[]): any[] => list.flatMap((f: any) => (f.type === "grid" ? flat(f.schema) : [f]));
     const names = (form: any) => flat(fields(form)).map((f: any) => f.name);
     const more = (form: any) => fields(form).find((f: any) => f.name === "more");
     expect(more(forms[0])).toMatchObject({ type: "expandable", flatten: true });
-    // Combine only for a list of entities; period and statistic only for statistics; the function once grouped.
+    // Combine only for a list of entities; period and statistic for statistics (for automatic under More); the function once grouped.
     expect(names(forms[0])).toEqual(["combine", "source", "group_every", "more"]);
+    expect(flat(more(forms[0]).schema).map((f: any) => f.name)).toEqual(["attribute", "period", "stat", "offset", "fill"]);
     expect(names(forms[1])).toEqual(["source", "period", "stat", "group_every", "more"]);
     expect(more(forms[1]).schema.map((f: any) => f.name)).toEqual(["attribute", "offset", "fill"]);
-    expect(forms[1].data).toMatchObject({ source: "statistics", period: "day", stat: "max", fill: "last", offset: "-1d", group_every: "" });
+    expect(forms[1].data).toMatchObject({ source: "statistics", period: "day", stat: "max", fill: "last", offset: "1 day earlier", group_every: "Automatic (chart width)" });
     expect(more(forms[0]).schema[0].selector).toEqual({ attribute: { entity_id: "sensor.a" } });
     // Shapes (range, box …) and state/service sources stay YAML: no list entry for them, but shown when set there.
     const sourceField = fields(forms[0]).find((f: any) => f.name === "source");
@@ -467,26 +682,54 @@ describe("editor", () => {
     // Back to one entity: nothing to combine.
     grouped.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...grouped.data, entity: "sensor.a", group_func: "max" } } }));
     expect(events.at(-1).echarts.series[0].data).toEqual({ ha_entity: "sensor.a", group: { every: "1d", func: "max" } });
-    // Leaving statistics drops its period and statistic; defaults are not written.
+    // Automatic keeps period and statistic (its older part comes from statistics); defaults are not written.
     const stats = el.shadowRoot.querySelectorAll(".row ha-form")[1];
     stats.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...stats.data, source: "auto", fill: "null", offset: "" } } }));
-    expect(events.at(-1).echarts.series[1].data).toEqual({ ha_entity: "sensor.c" });
+    expect(events.at(-1).echarts.series[1].data).toEqual({ ha_entity: "sensor.c", period: "day", stat: "max" });
+    // History has no statistics: they go.
+    stats.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...stats.data, source: "history" } } }));
+    expect(events.at(-1).echarts.series[1].data).toEqual({ ha_entity: "sensor.c", source: "history", fill: "last", offset: "-1d" });
+  });
+
+  it("shows and writes data values over the card's defaults, durations as they are typed", async () => {
+    const { el, events } = await editor({
+      type: "x",
+      defaults: { source: "statistics", group: { every: "1h", func: "avg" } },
+      echarts: { series: [{ name: { ha_entity: "sensor.n" }, data: { ha_entity: "sensor.a", offset: -86400000 } }, { data: { ha_entity: "sensor.b", attribute: "power" } }] },
+    });
+    const [form, attr] = el.shadowRoot.querySelectorAll(".row ha-form");
+    // The defaults are what the card uses; numbers in YAML are milliseconds, shown as durations.
+    expect(form.data).toMatchObject({ source: "statistics", group_every: "Every 1h", offset: "1 day earlier" });
+    // Picking automatic over a default of statistics is written, else the default would still apply.
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, source: "auto" } } }));
+    const series = events.at(-1).echarts.series;
+    expect(series[0].data).toEqual({ ha_entity: "sensor.a", offset: -86400000, source: "auto" });
+    // A name the field cannot show stays, and the field is not editable.
+    expect(series[0].name).toEqual({ ha_entity: "sensor.n" });
+    expect(form.schema[1].schema[0]).toMatchObject({ name: "name", disabled: true });
+    // An attribute is read from the history: the source says so.
+    expect(attr.data.source).toBe("history");
+    expect(attr.schema.find((f: any) => f.name === "source").selector.select.options.map((o: any) => o.value)).toEqual(["history"]);
   });
 
   it("writes only the data keys the user changed, keeping YAML as written", () => {
     const ref = { ha_entity: ["sensor.a", "sensor.b"], combine: "sum", period: "hour", source: "auto", group: { func: "raw" }, pivot: "day", transform: "EVAL:(x) => x" };
     const shown = dataValues(ref, true);
-    expect(shown).toMatchObject({ combine: "sum", source: "auto", group_every: "", group_func: "raw" });
+    // Every value (group: {func: raw}) is a choice of its own, not "thinned out".
+    expect(shown).toMatchObject({ combine: "sum", source: "auto", group_every: "raw", group_func: "raw" });
     // Nothing changed (e.g. only the name): every key stays, defaults included.
     expect(applyDataValues(ref, shown, { ...shown })).toEqual(ref);
     expect(applyDataValues(ref, shown, { ...shown, attribute: "power" })).toEqual({ ...ref, attribute: "power" });
-    // A typed interval, a group without one stays "raw".
-    expect(applyDataValues(ref, shown, { ...shown, group_every: "30m" }).group).toEqual({ every: "30m", func: "raw" });
+    // From every value to an interval: averaged; back to every value; to thinned out.
+    expect(applyDataValues(ref, shown, { ...shown, group_every: "30m" }).group).toEqual({ every: "30m", func: "avg" });
+    const hourly = { ha_entity: "sensor.a", group: { every: "1h", func: "max" } };
+    expect(applyDataValues(hourly, dataValues(hourly, true), { ...dataValues(hourly, true), group_every: "raw" }).group).toEqual({ func: "raw" });
+    expect(applyDataValues(ref, shown, { ...shown, group_every: "" }).group).toBeUndefined();
     expect(applyDataValues({ ha_entity: "sensor.a", group: { every: "1h", func: "max" } }, dataValues({ ha_entity: "sensor.a", group: { every: "1h", func: "max" } }, true), { group_every: "", group_func: "max" })).toEqual({
       ha_entity: "sensor.a",
     });
     // Pie slices and gauges: no time-series keys.
-    expect(Object.keys(dataValues({ ha_entity: "sensor.a" }, false))).toEqual(["attribute", "fill"]);
+    expect(Object.keys(dataValues({ ha_entity: "sensor.a" }, false))).toEqual(["attribute", "fill", "reduce"]);
   });
 
   it("names the Data fields in the HA language", async () => {
@@ -547,7 +790,7 @@ describe("editor", () => {
     pie.el.setConfig(pie.events.at(-1));
     await pie.el.updateComplete;
     const second = pie.el.shadowRoot.querySelectorAll(".row ha-form")[1];
-    expect(second.data).toMatchObject({ entity: "sensor.b", color: [0, 0, 0] });
+    expect(second.data).toMatchObject({ entity: ["sensor.b"], color: [0, 0, 0] });
     second.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.c", color: [0, 0, 0] } } }));
     expect(pie.events.at(-1).echarts.series[0].data[1]).toEqual({ value: { ha_entity: "sensor.c" }, itemStyle: { color: "#000000" } });
     expect(hexToRgb("#abc")).toEqual([170, 187, 204]);
@@ -569,14 +812,14 @@ describe("editor", () => {
     });
     const rows = el.shadowRoot.querySelectorAll(".row");
     // Only rows whose color the picker shows can be reset.
-    expect([...rows].map((r: Element) => !!r.querySelector("ha-icon-button.reset-color"))).toEqual([true, true, false, false]);
-    expect(rows[0].querySelector("ha-icon-button.reset-color").label).toBe("Default color");
-    rows[0].querySelector("ha-icon-button.reset-color").click();
+    expect([...rows].map((r: Element) => !!r.querySelector("button.reset-color"))).toEqual([true, true, false, false]);
+    expect(rows[0].querySelector("button.reset-color").textContent).toBe("Reset color");
+    rows[0].querySelector("button.reset-color").click();
     // Other itemStyle keys stay; an itemStyle left empty goes.
     expect(events.at(-1).echarts.series[0]).toEqual({ itemStyle: { borderRadius: 4 }, data: { ha_entity: "sensor.a" } });
     el.setConfig(events.at(-1));
     await el.updateComplete;
-    el.shadowRoot.querySelectorAll(".row")[1].querySelector("ha-icon-button.reset-color").click();
+    el.shadowRoot.querySelectorAll(".row")[1].querySelector("button.reset-color").click();
     const series = events.at(-1).echarts.series;
     expect(series[1]).toEqual({ data: { ha_entity: "sensor.b" } });
     expect(series[2].itemStyle.color).toBe("var(--primary-color)");
@@ -589,7 +832,7 @@ describe("editor", () => {
 
     // A pie slice with nothing left but its reference is the reference again.
     const pie = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [{ value: { ha_entity: "sensor.a" }, itemStyle: { color: "#000000" } }] }] } });
-    pie.el.shadowRoot.querySelector("ha-icon-button.reset-color").click();
+    pie.el.shadowRoot.querySelector("button.reset-color").click();
     expect(pie.events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a" }]);
   });
 

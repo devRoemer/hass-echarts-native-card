@@ -1,5 +1,5 @@
 // Stand-ins for the Home Assistant frontend elements the card editor uses: ha-form (with the selectors the editor
-// needs), ha-entity-picker, ha-expansion-panel, ha-icon-button and ha-yaml-editor. They look and behave like HA's own,
+// needs), ha-entity-picker, ha-expansion-panel, ha-icon-button, ha-svg-icon, ha-sortable and ha-yaml-editor. They look and behave like HA's own,
 // so the real editor (src/editor.ts) runs unchanged in the demo.
 
 import { css, html, LitElement, nothing, type CSSResultGroup, type PropertyValues, type TemplateResult } from "lit";
@@ -625,8 +625,13 @@ class HaIconButton extends LitElement {
       padding: 0;
       transition: background 0.15s;
     }
-    button:hover {
+    button:hover:not(:disabled) {
       background: rgba(var(--rgb-primary-text-color), 0.08);
+    }
+    /* Like HA's: a disabled button is grayed out. */
+    button:disabled {
+      color: var(--disabled-text-color, rgba(127, 127, 127, 0.5));
+      cursor: default;
     }
     button:focus-visible {
       outline: 2px solid var(--primary-color);
@@ -880,6 +885,19 @@ class HaForm extends LitElement {
         }}
       ></ha-entity-picker>`;
     }
+    if ("boolean" in sel) {
+      return html`<label class="boolean">
+        <span class="text">${label}${helper ? html`<div class="helper">${helper}</div>` : nothing}</span>
+        <input
+          type="checkbox"
+          .checked=${!!value}
+          @change=${(e: Event) => {
+            e.stopPropagation();
+            this.set(s.name, (e.target as HTMLInputElement).checked);
+          }}
+        />
+      </label>`;
+    }
     if ("attribute" in sel) {
       const entity = sel.attribute?.entity_id;
       const attrs = Object.keys(this.hass?.states[entity]?.attributes ?? {}).filter((a) => !["friendly_name", "unit_of_measurement", "device_class", "state_class"].includes(a));
@@ -1035,10 +1053,126 @@ class HaForm extends LitElement {
         padding-right: 56px;
         text-transform: uppercase;
       }
+      /* Like HA's boolean selector: the label, its helper below, the switch on the right. */
+      .boolean {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        cursor: pointer;
+      }
+      .boolean .text {
+        flex: 1;
+        color: var(--primary-text-color);
+      }
+      .boolean .helper {
+        margin: 2px 0 0;
+      }
+      .boolean input {
+        appearance: none;
+        width: 36px;
+        height: 20px;
+        border-radius: 10px;
+        background: var(--disabled-text-color, #bdbdbd);
+        position: relative;
+        cursor: pointer;
+        transition: background 0.15s;
+        flex: none;
+      }
+      .boolean input::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        transition: left 0.15s;
+      }
+      .boolean input:checked {
+        background: var(--primary-color);
+      }
+      .boolean input:checked::after {
+        left: 18px;
+      }
     `,
   ];
 }
 if (!customElements.get("ha-form")) customElements.define("ha-form", HaForm);
+
+/** ha-svg-icon: an MDI path as an icon. */
+class HaSvgIcon extends LitElement {
+  static override properties = { path: {} };
+  declare path: string;
+  protected override render() {
+    return icon(this.path ?? "");
+  }
+  static override styles = css`
+    :host {
+      display: inline-flex;
+    }
+  `;
+}
+if (!customElements.get("ha-svg-icon")) customElements.define("ha-svg-icon", HaSvgIcon);
+
+/**
+ * ha-sortable: like HA's (which wraps SortableJS), it sorts the children of its first child by dragging a handle
+ * (handle-selector) and fires item-moved {oldIndex, newIndex}; the list itself is re-rendered from the config.
+ */
+class HaSortable extends HTMLElement {
+  private dragged?: HTMLElement;
+  private from = -1;
+  private to = -1;
+
+  connectedCallback(): void {
+    this.addEventListener("pointerdown", this.down);
+  }
+
+  disconnectedCallback(): void {
+    this.removeEventListener("pointerdown", this.down);
+  }
+
+  private items(): HTMLElement[] {
+    const selector = this.getAttribute("draggable-selector");
+    const list = [...(this.firstElementChild?.children ?? [])] as HTMLElement[];
+    return selector ? list.filter((e) => e.matches(selector)) : list;
+  }
+
+  private down = (ev: PointerEvent): void => {
+    const handle = this.getAttribute("handle-selector");
+    // The press may land in the shadow DOM of the handle's icon: look along the whole path.
+    const path = ev.composedPath().filter((e): e is Element => e instanceof Element);
+    if (handle && !path.some((e) => e.matches(handle))) return;
+    const items = this.items();
+    const item = items.find((e) => path.includes(e));
+    if (!item) return;
+    ev.preventDefault();
+    this.dragged = item;
+    this.from = this.to = items.indexOf(item);
+    item.style.opacity = "0.5";
+    window.addEventListener("pointermove", this.move);
+    window.addEventListener("pointerup", this.up, { once: true });
+  };
+
+  private move = (ev: PointerEvent): void => {
+    const items = this.items();
+    // The place under the pointer: before the first item whose middle is below it.
+    const at = items.findIndex((e) => ev.clientY < e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2);
+    this.to = Math.min(at === -1 ? items.length - 1 : at > this.from ? at - 1 : at, items.length - 1);
+    for (const [i, e] of items.entries()) e.style.boxShadow = i === this.to && i !== this.from ? `0 ${i > this.from ? 3 : -3}px 0 var(--primary-color)` : "";
+  };
+
+  private up = (): void => {
+    window.removeEventListener("pointermove", this.move);
+    for (const e of this.items()) e.style.boxShadow = "";
+    if (this.dragged) this.dragged.style.opacity = "";
+    this.dragged = undefined;
+    if (this.to !== this.from && this.to >= 0) {
+      this.dispatchEvent(new CustomEvent("item-moved", { detail: { oldIndex: this.from, newIndex: this.to }, bubbles: true, composed: true }));
+    }
+  };
+}
+if (!customElements.get("ha-sortable")) customElements.define("ha-sortable", HaSortable);
 
 /** Syntax colors like HA's code editor, from theme variables so they follow dark mode. */
 const highlight = HighlightStyle.define([
