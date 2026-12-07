@@ -111,6 +111,8 @@ const EN = {
   "warn.echarts_url_ignored": "echarts_url {url} ignored: ECharts was already loaded from {loaded} (one version per page)",
   "toolbox.zoom": "Zoom into selection",
   "toolbox.back": "Undo zoom",
+  "toolbox.zoom_in": "Zoom in",
+  "toolbox.zoom_out": "Zoom out",
   "toolbox.restore": "Reset zoom",
   "toolbox.saveAsImage": "Download image",
 };
@@ -225,6 +227,8 @@ const DE: Record<TextKey, string> = {
   "warn.echarts_url_ignored": "echarts_url {url} wird ignoriert: ECharts wurde schon von {loaded} geladen (eine Version pro Seite)",
   "toolbox.zoom": "Auswahl vergrößern",
   "toolbox.back": "Zoom rückgängig",
+  "toolbox.zoom_in": "Vergrößern",
+  "toolbox.zoom_out": "Verkleinern",
   "toolbox.restore": "Zoom zurücksetzen",
   "toolbox.saveAsImage": "Bild herunterladen",
 };

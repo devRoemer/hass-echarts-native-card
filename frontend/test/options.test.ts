@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // buildOptions: references resolved, "we only fill what is empty", user always wins.
 
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { axisTooltip, bandRenderItem, bucketLabels, buildOptions, dataUpdate, dayBucket, escapeHtml, nearestValue, refAt, resolveSeries, type BuildContext } from "../src/options";
 import { findRefs, type FoundRef } from "../src/refs";
 import { echartsLocale, formatNumber } from "../src/format";
@@ -551,9 +551,14 @@ describe("zoom", () => {
     expect(own.dataZoom[0].filterMode).toBe("filter");
     expect(options.xAxis).toMatchObject({ min: 500, max: 2000 });
   });
-  it("adds a toolbox with zoom, reset and download unless set", () => {
-    const { options } = build(zoomable, { zoom: true, range: { start: 1000, end: 2000 } });
-    expect(Object.keys(options.toolbox.feature)).toEqual(["dataZoom", "restore", "saveAsImage"]);
+  it("adds a toolbox with zoom, zoom in and out, reset and download unless set", () => {
+    const zoomBy = vi.fn();
+    const { options } = build(zoomable, { zoom: true, range: { start: 1000, end: 2000 }, zoomBy });
+    expect(Object.keys(options.toolbox.feature)).toEqual(["dataZoom", "myZoomIn", "myZoomOut", "restore", "saveAsImage"]);
+    expect(options.toolbox.feature.myZoomIn).toMatchObject({ show: true, title: "Vergrößern" });
+    options.toolbox.feature.myZoomIn.onclick();
+    options.toolbox.feature.myZoomOut.onclick();
+    expect(zoomBy.mock.calls).toEqual([[0.5], [2]]);
     expect(build({ ...zoomable, toolbox: { show: false } }, { zoom: true, range: { start: 1, end: 2 } }).options.toolbox).toEqual({ show: false });
     expect(build(ts).options.toolbox).toBeUndefined();
   });

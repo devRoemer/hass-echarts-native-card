@@ -1,6 +1,7 @@
 // Builds the final ECharts option: references resolved, then "we only fill what is empty".
 
 import { formatAxisTime, formatNumber, formatState, formatTooltipTime, formatValue, precisionOf, unitOf } from "./format";
+import { localize } from "./localize";
 import { fillPath } from "./merge";
 import { combineValues } from "./pipeline/combine";
 import { pivotRows } from "./pipeline/pivot";
@@ -40,6 +41,8 @@ export interface BuildContext {
   extent?: { start: number; end: number };
   /** The chart has a dataZoom over time: the card keeps its window (startValue/endValue) at `range`. */
   zoom?: boolean;
+  /** The toolbox's zoom in and out buttons: the window around its middle, `factor` times as long. */
+  zoomBy?: (factor: number) => void;
   /** The chart as drawn now, for the tooltip (data updates merge new data into the chart after buildOptions). */
   live?: LiveChart;
   transforms: Map<FoundRef, (x: unknown, t: number, hass: unknown) => unknown>;
@@ -450,7 +453,20 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
       // would only start at its first point inside the window. The data around the window stays drawn instead.
       fillPath(z, "filterMode", "none");
     }
-    fillPath(user, "toolbox", { right: 8, top: 0, feature: { dataZoom: { yAxisIndex: "none" }, restore: {}, saveAsImage: {} } });
+    // Zoom in and out are the card's own buttons (ECharts has none): a magnifier with a plus or minus.
+    const magnifier = "path://M3,10A7,7 0 1,1 17,10A7,7 0 1,1 3,10Z M15,15L21,21 M7,10H13";
+    const button = (title: string, icon: string, factor: number) => ({ show: true, title, icon, onclick: () => ctx.zoomBy?.(factor) });
+    fillPath(user, "toolbox", {
+      right: 8,
+      top: 0,
+      feature: {
+        dataZoom: { yAxisIndex: "none" },
+        myZoomIn: button(localize(hass, "toolbox.zoom_in"), `${magnifier} M10,7V13`, 0.5),
+        myZoomOut: button(localize(hass, "toolbox.zoom_out"), magnifier, 2),
+        restore: {},
+        saveAsImage: {},
+      },
+    });
   }
 
   // The points of time series are the card's own numbers, without var(): they are left out of the walk, which would
