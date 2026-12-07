@@ -3,7 +3,7 @@
 import { css, html, LitElement, nothing } from "lit";
 import { CARD_TAG } from "./card";
 import { COMBINERS, PERIODS, STATS, validateConfig } from "./config";
-import { isRef, ITEM_TYPES, seriesType } from "./refs";
+import { checkShapes, findRefs, isRef, ITEM_TYPES, seriesType } from "./refs";
 import { hasText, localize, type TextKey } from "./localize";
 import { formatDuration, parseDuration } from "./time";
 import type { HomeAssistant } from "./types";
@@ -23,6 +23,10 @@ const CHART_KINDS = ["pie", "donut", "gauge", "funnel"];
 const SHAPE_FUNCS: Record<string, string> = { boxplot: "box", candlestick: "ohlc" };
 /** A donut: a pie with a hole. */
 const DONUT_RADIUS = ["40%", "70%"];
+/** Series types that take x values of their own (data.x): the card's check. */
+const X_TYPES = ["scatter", "effectScatter", "line"];
+/** Kinds the "Draw as" list offers a series with x values. */
+const X_KINDS = ["line", "area", "step", "smooth", "scatter"];
 /** Span choices: durations back from now, and aligned spans (start:day = {start: day}); any duration can be typed. */
 const SPAN_CHOICES = ["1h", "6h", "24h", "7d", "30d", "start:day", "start:week", "start:month"];
 /** The span field's value for an aligned span the field cannot show (with offset or duration): kept as it is. */
@@ -42,7 +46,8 @@ export function seriesKind(entry: Record<string, any>): string {
   const type = entry.type ?? "line";
   // Steps and smooth lines say more than a fill below them: they win over area.
   if (type === "line") return entry.step ? "step" : entry.smooth ? "smooth" : entry.areaStyle ? "area" : "line";
-  if (type === "pie" && Array.isArray(entry.radius)) return "donut";
+  // A donut has a hole: an inner radius other than 0.
+  if (type === "pie" && Array.isArray(entry.radius) && !["0", "0%"].includes(String(entry.radius[0]))) return "donut";
   return type;
 }
 
@@ -57,6 +62,13 @@ export function withKind(entry: Record<string, any>, kind: string): Record<strin
     if (kind !== k) delete out[key];
   }
   if (!STACK_KINDS.includes(kind)) delete out.stack;
+  if (isRef(out.data)) {
+    // Days as rows only make a heatmap; x values only scatter points and lines.
+    const data = { ...out.data };
+    if (type !== "heatmap") delete data.pivot;
+    if (!X_TYPES.includes(type)) delete data.x;
+    out.data = data;
+  }
   if (kind === "area") out.areaStyle ??= {};
   if (kind === "step") out.step ??= "end";
   if (kind === "smooth") out.smooth ??= true;
@@ -85,6 +97,8 @@ export function toValueChart(series: Record<string, any>[], kind: string): Recor
     // another entity (scatter) go. The rows of a chart of values do not show them, and the card rejects most of them
     // outside a time series.
     const { group: _group, offset: _offset, pivot: _pivot, x: _x, ...ref } = s.data;
+    // Changes per hour or day (meters): the slice is their sum over the span, not the last one.
+    if (ref.stat === "change" && ref.reduce === undefined) ref.reduce = "sum";
     return Object.keys(own).length ? { value: ref, ...own } : ref;
   });
   const rest = series.filter((s) => !isRef(s?.data));
@@ -94,8 +108,13 @@ export function toValueChart(series: Record<string, any>[], kind: string): Recor
 /** The first series as a chart of values of `kind`: its type and, for a donut, the hole. */
 function valueSeries(first: Record<string, any>, kind: string, data: unknown[]): Record<string, any> {
   const out: Record<string, any> = { ...first, type: kind === "donut" ? "pie" : kind, data };
-  if (kind === "donut") out.radius ??= DONUT_RADIUS;
-  else if (JSON.stringify(out.radius) === JSON.stringify(DONUT_RADIUS)) delete out.radius;
+  const outer = Array.isArray(out.radius) ? out.radius[1] : out.radius;
+  // A donut gets a hole (keeping an outer radius set in YAML); a pie loses it.
+  if (kind === "donut" && seriesKind(out) !== "donut") out.radius = outer === undefined ? DONUT_RADIUS : [DONUT_RADIUS[0], outer];
+  else if (kind === "pie" && Array.isArray(out.radius)) {
+    if (JSON.stringify(out.radius) === JSON.stringify(DONUT_RADIUS) || outer === undefined) delete out.radius;
+    else out.radius = outer;
+  }
   if (kind !== "pie" && kind !== "donut") delete out.radius;
   // A gauge's scale means nothing to a pie or funnel.
   if (kind !== "gauge") {
@@ -143,6 +162,8 @@ export function gaugeScale(states: ({ state: string; attributes?: Record<string,
   if (bottom < 0) scale.min = -roundUp(-bottom);
   // With a start below zero the end only grows for values above 100 (−15 … 20 °C: −25 … 100).
   if (top > 100) scale.max = roundUp(top);
+  // Small values (0.4 kW) would barely move the needle on 0–100.
+  else if (bottom === 0 && top > 0 && top < 10) scale.max = roundUp(top);
   return scale;
 }
 
@@ -168,8 +189,8 @@ export function toTimeSeries(series: Record<string, any>[], kind: string): Recor
  * Options of the type dropdown: the kinds of a series, then the kinds of a whole chart (marked as such), and the
  * current one when YAML set something else.
  */
-function kindOptions(hass: HomeAssistant, kinds: string[], current: string | undefined) {
-  const values = [...kinds, ...CHART_KINDS];
+function kindOptions(hass: HomeAssistant, kinds: string[], current: string | undefined, charts = true) {
+  const values = [...kinds, ...(charts ? CHART_KINDS : [])];
   if (current && !values.includes(current)) values.push(current);
   const whole = localize(hass, "type.whole_chart");
   return values.map((value) => ({ value, label: CHART_KINDS.includes(value) ? `${typeName(hass, value)} (${whole})` : typeName(hass, value) }));
@@ -292,15 +313,20 @@ export function dataValues(own: Record<string, any>, timeSeries: boolean, defaul
   if (Array.isArray(ref.ha_entity)) values.combine = ref.combine ?? "sum";
   // A slice, needle or stage: now, or reduced from the span (average, sum over the day…).
   if (!timeSeries) values.reduce = ref.reduce ?? "last";
-  if (timeSeries) {
+  // Where the data comes from: for time series, and for values reduced from the span (energy per day from statistics).
+  if (timeSeries || values.reduce !== "last") {
     // An attribute is only in the history (the card reads it from there whatever the source says).
     values.source = ref.attribute !== undefined && ref.source !== "state" && ref.source !== "service" ? "history" : ref.source ?? "auto";
     values.period = ref.period ?? "hour";
     values.stat = ref.stat ?? "";
+  }
+  if (timeSeries) {
     values.group_every = ref.group?.every !== undefined ? durationText(ref.group.every) : ref.group?.func === "raw" ? "raw" : "";
     values.group_func = ref.group?.func ?? "avg";
     // No shift: not set, or set to 0 (which turns off a shift from the card's defaults).
     values.offset = ref.offset === undefined || isZero(ref.offset) ? "" : durationText(ref.offset);
+    // Days as rows (heatmap): one column per interval, so it needs one (not shown as a field).
+    if (ref.pivot !== undefined) values.pivot = ref.pivot;
   }
   return values;
 }
@@ -325,7 +351,11 @@ export function applyDataValues(
   if (changed("attribute")) set("attribute", after.attribute, ["", null]);
   if (changed("fill")) set("fill", after.fill, ["null", ""]);
   if (changed("combine")) set("combine", after.combine, ["sum", ""]);
-  if (changed("reduce")) set("reduce", after.reduce, ["last", ""]);
+  if (changed("reduce")) {
+    set("reduce", after.reduce, ["last", ""]);
+    // The current state again: where a span would come from does not count any more.
+    if (after.reduce === "last") for (const key of ["source", "period", "stat"]) delete out[key];
+  }
   if (changed("source")) {
     set("source", after.source, ["auto", ""]);
     // Period and statistic apply to statistics, also to the older part of automatic.
@@ -344,8 +374,8 @@ export function applyDataValues(
   if (changed("group_every") || changed("group_func")) {
     const every = after.group_every ? String(after.group_every) : "";
     const func = (after.group_func as string) || "avg";
-    // A box plot or candlestick needs an interval: a cleared field or "every value" keeps the one it has.
-    if (isShape(before) && (every === "" || every === "raw")) return out;
+    // A box plot, candlestick or heatmap needs an interval: a cleared field or "every value" keeps the one it has.
+    if (needsInterval(before) && (every === "" || every === "raw")) return out;
     if (every === "raw") out.group = { func: "raw" };
     // From every value to an interval: averaged, unless a shape (box, candle) needs its own function.
     else if (every) out.group = { every, func: func === "raw" ? "avg" : func };
@@ -398,6 +428,8 @@ function dataSchema(hass: HomeAssistant, values: Record<string, unknown>, entity
       if (values.source === "statistics") fields.push(statistics);
       else more.push(statistics);
     }
+  }
+  if ("group_every" in values) {
     const durations = durationChoices(hass, values, defaults);
     // Durations can be typed: the form value is the label (see Choice).
     const typed = (list: Choice[]) => ({ select: { mode: "dropdown", custom_value: true, options: asOptions(list) } });
@@ -414,12 +446,14 @@ function dataSchema(hass: HomeAssistant, values: Record<string, unknown>, entity
 
 /** A box plot or candlestick: its grouping function makes the shape, only the interval can be picked. */
 const isShape = (values: Record<string, unknown>) => SHAPE_GROUP_FUNCS.includes(String(values.group_func)) && values.group_every !== "";
+/** A box plot, candlestick or heatmap: it needs a grouping interval. */
+const needsInterval = (values: Record<string, unknown>) => isShape(values) || (values.pivot !== undefined && values.group_every !== "" && values.group_every !== "raw");
 
 /** The choices of the fields that take typed durations (group interval, shift in time), with their labels. */
 function durationChoices(hass: HomeAssistant, values: Record<string, unknown>, defaults: Record<string, any> = {}): { group_every: Choice[]; offset: Choice[] } {
   const withCurrent = (keys: string[], current: unknown) => (typeof current === "string" && current !== "" && !keys.includes(current) ? [...keys, current] : keys);
   // A shape needs an interval; a grouping from the card's defaults cannot be turned off (only changed).
-  const every = isShape(values) ? GROUP_EVERY_CHOICES.filter((v) => v !== "" && v !== "raw") : defaults.group !== undefined ? GROUP_EVERY_CHOICES.filter((v) => v !== "") : GROUP_EVERY_CHOICES;
+  const every = needsInterval(values) ? GROUP_EVERY_CHOICES.filter((v) => v !== "" && v !== "raw") : defaults.group !== undefined ? GROUP_EVERY_CHOICES.filter((v) => v !== "") : GROUP_EVERY_CHOICES;
   const everyLabel = (v: string) => (v === "raw" ? localize(hass, "func.raw") : v ? localize(hass, "group.every", { d: v }) : localize(hass, "group.none"));
   const offsetLabel = (v: string) => (v ? text(hass, `offset.${v}`, v) : localize(hass, "offset.none"));
   return {
@@ -503,7 +537,22 @@ const asOptions = (choices: Choice[]) => choices.map(({ label }) => ({ value: la
 /** The form value for a config value: its label, or the value itself when it is none of the choices. */
 export const labelOf = (choices: Choice[], key: string | undefined) => (key === undefined ? undefined : choices.find((c) => c.key === key)?.label ?? key);
 /** The config value for a form value: a picked label, or what was typed (a duration, or a key like "live"). */
-export const keyOf = (choices: Choice[], value: unknown) => (typeof value === "string" ? choices.find((c) => c.label === value)?.key ?? value : value);
+export const keyOf = (choices: Choice[], value: unknown) => {
+  if (typeof value !== "string") return value;
+  const picked = choices.find((c) => c.label === value);
+  if (picked) return picked.key;
+  // A label edited in place ("Last 24h" → "Last 12h"): the duration in it, read with the labels' own wording.
+  for (const c of choices) {
+    const at = c.label.indexOf(c.key);
+    if (!c.key || at < 0) continue;
+    const before = c.label.slice(0, at);
+    const after = c.label.slice(at + c.key.length);
+    if ((before || after) && value.startsWith(before) && value.endsWith(after) && value.length > before.length + after.length) {
+      return value.slice(before.length, value.length - after.length).trim();
+    }
+  }
+  return value;
+};
 
 /** The choices of the span field; the current value gets its own entry when it is none of them. */
 function spanChoices(hass: HomeAssistant, current: string | undefined): Choice[] {
@@ -655,9 +704,16 @@ export class HassEChartsNativeCardEditor extends LitElement {
     if (JSON.stringify(options) !== JSON.stringify(this._config.echarts ?? {})) this.setOptions(options);
   }
 
+  /** The items of a chart of values; a single item (data: {ha_entity}) counts as a list of one. */
+  private get itemList(): any[] {
+    const data = this.series[0]?.data;
+    if (Array.isArray(data)) return data;
+    return data && typeof data === "object" ? [data] : [];
+  }
+
   private get rows(): SeriesRow[] {
     if (this.items) {
-      const data = this.series[0].data;
+      const data = this.itemList;
       // An item is the reference itself, or {value: reference, name, itemStyle, …} once it has a name or color of its own.
       return (Array.isArray(data) ? data : []).map((entry, index) => ({
         index,
@@ -862,7 +918,9 @@ export class HassEChartsNativeCardEditor extends LitElement {
       if (field === "color") return otherColor;
       if (field === "name" && yamlName) return localize(this.hass, "span.yaml");
       if (field === "source" && values.attribute) return localize(this.hass, "data.source.attribute");
+      if (field === "group_every" && values.group_func === "range" && isShape(values)) return localize(this.hass, "data.group_every.range_helper");
       if (field === "group_every" && isShape(values)) return localize(this.hass, "data.group_every.shape_helper");
+      if (field === "group_every" && values.pivot) return localize(this.hass, "data.group_every.pivot_helper");
       return DATA_HELPERS[field] ? localize(this.hass, DATA_HELPERS[field]) : undefined;
     };
     // Stacks of their own name (several stacks in one chart) are named.
@@ -891,7 +949,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
         <ha-form
           .hass=${this.hass}
           .data=${data}
-          .schema=${seriesSchema(this.items ? undefined : kindOptions(this.hass, SERIES_KINDS, kind), stack, dataSchema(this.hass, values, first, this._config.defaults ?? {}), yamlName)}
+          .schema=${seriesSchema(this.items ? undefined : kindOptions(this.hass, row.ref.x !== undefined ? X_KINDS : SERIES_KINDS, kind, row.ref.x === undefined), stack, dataSchema(this.hass, values, first, this._config.defaults ?? {}), yamlName)}
           .computeLabel=${(s: { name: string }) => (SERIES_LABELS[s.name] ? localize(this.hass, SERIES_LABELS[s.name]) : s.name)}
           .computeHelper=${(s: { name: string }) => helper(s.name)}
           @value-changed=${(ev: CustomEvent) => this.seriesChanged(row, ev)}
@@ -905,6 +963,8 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   /** Remembers which rows are open, so they stay open while their fields change the config. */
   private toggled(index: number, ev: CustomEvent): void {
+    // "More" inside the row is a panel too: its event is not the row's.
+    if (ev.target !== ev.currentTarget) return;
     ev.stopPropagation();
     if (ev.detail?.expanded) this.open.add(index);
     else this.open.delete(index);
@@ -944,7 +1004,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   /** Moves a row by `delta` places (the rows between shift by one); open rows stay open where they went. */
   private moveRow(index: number, delta: number): void {
-    const rows = this.items ? [...this.series[0].data] : [...this.series];
+    const rows = this.items ? [...this.itemList] : [...this.series];
     const to = index + delta;
     if (delta === 0 || to < 0 || to >= rows.length) return;
     rows.splice(to, 0, ...rows.splice(index, 1));
@@ -968,8 +1028,9 @@ export class HassEChartsNativeCardEditor extends LitElement {
     // The name only changes when its field did: a name the field cannot show (a live value) stays.
     const oldName = typeof row.entry.name === "string" ? row.entry.name : "";
     const nameChanged = !(row.entry.name !== null && typeof row.entry.name === "object") && "name" in value && (value.name ?? "") !== oldName;
-    // One entity left: nothing to combine.
+    // One entity left: nothing to combine. A difference needs exactly two.
     if (!Array.isArray(entity)) delete ref.combine;
+    else if (ref.combine === "diff" && entity.length !== 2) delete ref.combine;
     // A color only changes when the picker sent a different one: colors the picker cannot show (var(), EVAL) stay,
     // and so does the spelling of an unchanged one (Dodgerblue does not turn into #1e90ff).
     const before = row.entry.itemStyle?.color;
@@ -1008,7 +1069,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
     const current = this.items ? seriesKind(this.series[0]) : seriesKind(row!.entry);
     if (kind === current) return false;
     let series: Record<string, any>[];
-    if (this.items && toValues) series = [valueSeries(this.series[0], kind, this.series[0].data), ...this.series.slice(1)];
+    if (this.items && toValues) series = [valueSeries(this.series[0], kind, this.itemList), ...this.series.slice(1)];
     else if (this.items) series = toTimeSeries(this.series, kind);
     else series = toValueChart(this.series, kind);
     const echarts: Record<string, any> = { ...(this._config.echarts ?? {}), series };
@@ -1020,7 +1081,12 @@ export class HassEChartsNativeCardEditor extends LitElement {
         .filter(isRef)
         .filter((r) => (r.reduce ?? "last") === "last");
       const states = refs.flatMap((r) => {
-        const own = [r.ha_entity].flat().map((e: string) => this.hass?.states?.[e]);
+        // An attribute's value, without the entity's unit (which is the state's).
+        const attribute = r.attribute ?? this._config.defaults?.attribute;
+        const own = [r.ha_entity].flat().map((e: string) => {
+          const state = this.hass?.states?.[e];
+          return attribute === undefined || !state ? state : { state: String(state.attributes?.[attribute]), attributes: {} };
+        });
         // A sum of several entities: the needle shows the sum, so the scale is for that.
         if (!Array.isArray(r.ha_entity) || (r.combine ?? "sum") !== "sum") return own;
         const sum = own.reduce((total, s) => total + Number(s?.state), 0);
@@ -1048,7 +1114,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   /** Writes one item of a chart of values; an item left with nothing but its reference is the reference again. */
   private setItem(index: number, item: Record<string, any>): void {
-    const data = [...this.series[0].data];
+    const data = [...this.itemList];
     data[index] = Object.keys(item).length === 1 && isRef(item.value) ? item.value : item;
     this.setRows(data);
   }
@@ -1065,7 +1131,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
   private addRow(entity: string): void {
     const ref = { ha_entity: entity };
     if (this.items) {
-      const data = Array.isArray(this.series[0].data) ? this.series[0].data : [];
+      const data = this.itemList;
       this.open.add(data.length);
       this.setRows([...data, ref]);
       return;
@@ -1073,7 +1139,9 @@ export class HassEChartsNativeCardEditor extends LitElement {
     this.open.add(this.series.length);
     // Drawn like the others when they are all drawn the same way.
     const kind = this.commonKind;
-    const added = withKind({ data: ref }, kind);
+    // x/y pairs: a new series pairs with the x values the others use.
+    const x = this.series.find((s) => isRef(s?.data) && s.data.x !== undefined)?.data.x;
+    const added = withKind({ data: x !== undefined ? { ...ref, x } : ref }, x !== undefined && !X_TYPES.includes(kind) ? "scatter" : kind);
     // Into the stack when all the others are stacked on one (stacked bars stay stacked bars).
     const stackable = this.series.filter((s) => s && typeof s === "object" && STACK_KINDS.includes(seriesKind(s)));
     const stack = stackable.every((s) => s.stack !== undefined) ? this.sharedStack : undefined;
@@ -1082,7 +1150,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
   }
 
   private removeRow(index: number): void {
-    const rows = this.items ? [...this.series[0].data] : [...this.series];
+    const rows = this.items ? [...this.itemList] : [...this.series];
     rows.splice(index, 1);
     // The rows below move up, and so does their open state.
     this.open = new Set([...this.open].filter((i) => i !== index).map((i) => (i > index ? i - 1 : i)));
@@ -1137,7 +1205,9 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   private emit(config: Record<string, any>): void {
     try {
-      validateConfig(config);
+      const valid = validateConfig(config);
+      // The references too, as the card checks them: else only the preview would say what is wrong.
+      checkShapes(valid.echarts, findRefs(valid.echarts, valid.defaults));
       this._error = undefined;
     } catch (e) {
       // Still emit: HA shows the card's own error in the preview, the user keeps typing.

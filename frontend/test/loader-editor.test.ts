@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { localize } from "../src/localize";
 import { GestureGuard } from "../src/actions";
-import { applyDataValues, dataValues, gaugeScale, hexToRgb, seriesKind, spanValue, toTimeSeries, toValueChart, withKind, withoutAxes } from "../src/editor";
+import { applyDataValues, dataValues, gaugeScale, hexToRgb, keyOf, seriesKind, spanValue, toTimeSeries, toValueChart, withKind, withoutAxes } from "../src/editor";
 import { validateConfig } from "../src/config";
 
 /** Scripts the loader adds; not inserted, so happy-dom does not fetch them. Tests fire load/error themselves. */
@@ -770,6 +770,71 @@ describe("editor", () => {
     });
     // Pie slices and gauges: no time-series keys.
     expect(Object.keys(dataValues({ ha_entity: "sensor.a" }, false))).toEqual(["attribute", "fill", "reduce"]);
+  });
+
+  it("keeps configs valid: heatmaps keep an interval, x pairs stay pairs, diff needs two, labels edited in place", async () => {
+    // A heatmap needs its interval: no "automatic" or "every value", a cleared field keeps it.
+    const heat = { ha_entity: "sensor.a", pivot: "day", group: { every: "1h", func: "avg" } };
+    const heatValues = dataValues(heat, true);
+    expect(applyDataValues(heat, heatValues, { ...heatValues, group_every: "" })).toEqual(heat);
+    expect(applyDataValues(heat, heatValues, { ...heatValues, group_every: "raw" })).toEqual(heat);
+    // Drawn as another kind: days as rows only for heatmaps, x values only for scatter points and lines.
+    expect(withKind({ type: "heatmap", data: heat }, "line").data.pivot).toBeUndefined();
+    expect(withKind({ type: "scatter", data: { ha_entity: "sensor.a", x: { ha_entity: "sensor.b" } } }, "bar").data.x).toBeUndefined();
+    expect(withKind({ type: "scatter", data: { ha_entity: "sensor.a", x: { ha_entity: "sensor.b" } } }, "line").data.x).toEqual({ ha_entity: "sensor.b" });
+    // A new series of an x/y chart pairs with the same x values; the list offers no bars or charts of values.
+    const pairs = await editor({ type: "x", echarts: { series: [{ type: "scatter", data: { ha_entity: "sensor.a", x: { ha_entity: "sensor.b" } } }] } });
+    pairs.el.shadowRoot.querySelector("ha-entity-picker.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.c" } }));
+    expect(pairs.events.at(-1).echarts.series[1]).toEqual({ type: "scatter", data: { ha_entity: "sensor.c", x: { ha_entity: "sensor.b" } } });
+    const kinds = JSON.stringify(pairs.el.shadowRoot.querySelector(".row ha-form").schema);
+    expect(kinds).not.toContain('"value":"bar"');
+    expect(kinds).not.toContain('"value":"pie"');
+    // A difference of two entities: a third one makes it a sum.
+    const diff = await editor({ type: "x", echarts: { series: [{ data: { ha_entity: ["sensor.a", "sensor.b"], combine: "diff" } }] } });
+    const form = diff.el.shadowRoot.querySelector(".row ha-form");
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, entity: ["sensor.a", "sensor.b", "sensor.c"] } } }));
+    expect(diff.events.at(-1).echarts.series[0].data).toEqual({ ha_entity: ["sensor.a", "sensor.b", "sensor.c"] });
+    // A label edited in place: the duration in it.
+    expect(keyOf([{ key: "24h", label: "Last 24h" }], "Last 12h")).toBe("12h");
+    expect(keyOf([{ key: "1h", label: "Alle 1h" }], "Alle 2h")).toBe("2h");
+    expect(keyOf([{ key: "24h", label: "Last 24h" }], "3d")).toBe("3d");
+    // What the card rejects in the references is said in the editor too.
+    const { el } = await editor({ type: "x", echarts: { series: [] } });
+    el.optionsChanged(new CustomEvent("value-changed", { detail: { value: { series: [{ type: "line", data: { ha_entity: "sensor.a", pivot: "day" } }] }, isValid: true } }));
+    expect(el._error).toMatch(/pivot/);
+  });
+
+  it("closing More inside a row leaves the row open", async () => {
+    const { el } = await editor({ type: "x", echarts: { series: [{ data: { ha_entity: "sensor.a" } }] } });
+    el.open.add(0);
+    el.requestUpdate();
+    await el.updateComplete;
+    el.shadowRoot.querySelector(".row ha-form").dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: false }, bubbles: true, composed: true }));
+    expect(el.open.has(0)).toBe(true);
+  });
+
+  it("switches pies and donuts with their own radius, reduces meters, takes statistics for reduced values", async () => {
+    const pie = async (radius: unknown, type: string) => {
+      const { el, events } = await editor({ type: "x", echarts: { series: [{ type: "pie", radius, data: [{ ha_entity: "sensor.a" }] }] } });
+      el.shadowRoot.querySelector("ha-form.kind").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { type } } }));
+      return events.at(-1)?.echarts.series[0].radius;
+    };
+    expect(await pie(["30%", "60%"], "pie")).toBe("60%");
+    expect(await pie("60%", "donut")).toEqual(["40%", "60%"]);
+    expect(seriesKind({ type: "pie", radius: [0, "70%"] })).toBe("pie");
+    // Meter changes become a sum over the span.
+    expect(toValueChart([{ data: { ha_entity: "sensor.e", source: "statistics", stat: "change" } }], "pie")[0].data).toEqual([{ ha_entity: "sensor.e", source: "statistics", stat: "change", reduce: "sum" }]);
+    // A value reduced from the span: where it comes from can be picked; back to the current state, that goes.
+    const summed = { ha_entity: "sensor.e", reduce: "sum", source: "statistics", stat: "change" };
+    expect(dataValues(summed, false)).toMatchObject({ source: "statistics", stat: "change" });
+    expect(Object.keys(dataValues({ ha_entity: "sensor.e" }, false))).not.toContain("source");
+    expect(applyDataValues(summed, dataValues(summed, false), { ...dataValues(summed, false), reduce: "last" })).toEqual({ ha_entity: "sensor.e" });
+    // A single item (data: {ha_entity}) is a list of one: adding keeps it.
+    const single = await editor({ type: "x", echarts: { series: [{ type: "pie", data: { ha_entity: "sensor.a" } }] } });
+    single.el.shadowRoot.querySelector("ha-entity-picker.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.b" } }));
+    expect(single.events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a" }, { ha_entity: "sensor.b" }]);
+    // Small values get a scale they move on.
+    expect(gaugeScale([{ state: "0.4" }])).toEqual({ max: 1 });
   });
 
   it("names the Data fields in the HA language", async () => {
