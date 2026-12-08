@@ -3,7 +3,7 @@
 from typing import Final
 
 DOMAIN: Final = "hass_echarts_native_card"
-CARD_VERSION: Final = "1.5.0"
+CARD_VERSION: Final = "1.6.0"
 
 URL_BASE: Final = "/hass_echarts_native_card"
 CARD_URL: Final = f"{URL_BASE}/card"
