@@ -55,7 +55,8 @@ describe("translations", () => {
 });
 
 describe("documentation", () => {
-  const readme = read("README.md");
+  // Line endings as checked out (CRLF with core.autocrlf on Windows): the patterns below expect \n.
+  const readme = read("README.md").replace(/\r\n/g, "\n");
   const yamlBlocks = [...readme.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1]);
 
   it("documents every card option and data reference key", () => {
