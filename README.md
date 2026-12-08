@@ -128,7 +128,8 @@ echarts:
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/step-1-dark.png"><img alt="Line chart of one temperature over 24 hours" src="docs/images/readme/step-1-light.png" width="480"></picture>
 
-Everything under `echarts:` is an [ECharts option object](https://echarts.apache.org/en/option.html). A chart has a list
+Everything under `echarts:` is an [ECharts option object](https://echarts.apache.org/en/option.html) (new to ECharts?
+its [getting started guide](https://echarts.apache.org/handbook/en/get-started/) explains the basics). A chart has a list
 of `series` (lines, bars, …); each series has a `type` and `data`. Where the ECharts docs put a list of values into
 `data`, you write `ha_entity:` and the card puts the sensor's history there. Name, unit, number format, time axis and
 theme colors come from Home Assistant.
