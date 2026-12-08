@@ -265,7 +265,9 @@ describe("editor", () => {
     expect(rows[0].querySelector("ha-form").data).toMatchObject({ entity: ["sensor.a"], name: "Old", type: "line", stack: false, group_every: "Every 1h", group_func: "avg" });
     const typeField = rows[0].querySelector("ha-form").schema[1].schema[1];
     expect(typeField.selector.select.options.map((o: any) => o.value)).toEqual(["line", "area", "step", "smooth", "bar", "scatter", "custom", "boxplot", "candlestick", "heatmap", "pie", "donut", "gauge", "funnel"]);
-    expect(rows[1].textContent).toContain("edit it in YAML");
+    // Values written in YAML: a row like the others, without an entity.
+    expect([rows[1].header, rows[1].secondary]).toEqual(["Custom values", "Bars"]);
+    expect(rows[1].querySelector(".custom-note").textContent).toBe("Its values are written in the YAML below (data).");
     const yaml = el.shadowRoot.querySelector("ha-yaml-editor");
     yaml.setValue = vi.fn();
     const shown = rows[0].querySelector("ha-form").data;
@@ -371,7 +373,11 @@ describe("editor", () => {
     expect(gauge.el.shadowRoot.querySelector(".hidden-series").textContent).toContain("Series 2 (Line)");
     // A sankey has its entities deeper in its data: not "no ha_entity".
     const sankey = await editor({ type: "x", echarts: { series: [{ type: "sankey", links: [{ source: "a", target: "b", value: { ha_entity: "sensor.a" } }] }] } });
-    expect(sankey.el.shadowRoot.querySelector(".row .note").textContent).toBe("Series 1 (Sankey): its entities are set in YAML below.");
+    const deep = sankey.el.shadowRoot.querySelector(".row");
+    expect([deep.header, deep.secondary]).toEqual(["Sankey", "Entities in YAML · Sankey"]);
+    expect(deep.querySelector(".custom-note").textContent).toBe("Its entities are set deeper in its data: edit them in the YAML below.");
+    // No "Draw as": a sankey drawn as a line would lose its shape.
+    expect(JSON.stringify(deep.querySelector("ha-form").schema)).not.toContain('"name":"type"');
   });
 
   it("warns that form changes replace YAML with an error; titles in a list stay YAML", async () => {
@@ -599,7 +605,7 @@ describe("editor", () => {
     expect(root.querySelector(".series .label").textContent).toBe("Datenreihen");
     expect(root.querySelector("ha-entity-picker.add").label).toBe("Datenreihe hinzufügen");
     expect(root.querySelector("ha-icon-button.remove").label).toBe("Datenreihe entfernen");
-    expect(root.querySelectorAll(".row")[1].textContent).toContain("Datenreihe 2: kein ha_entity");
+    expect(root.querySelectorAll(".row")[1].header).toBe("Eigene Werte");
     const form = root.querySelector(".row ha-form");
     expect(form.computeLabel({ name: "type" })).toBe("Darstellen als");
     expect(form.schema[1].schema[1].selector.select.options.map((o: any) => o.label)).toEqual([
@@ -628,7 +634,7 @@ describe("editor", () => {
     expect(root.querySelector("ha-form.options").schema[1].schema[1].selector.select.options.at(-1)).toEqual({ value: "Europe/Berlin", label: "Europe/Berlin" });
     expect(localize({ locale: { language: "de-CH" } } as any, "series.type")).toBe("Darstellen als");
     expect(localize({ locale: { language: "fr" } } as any, "series.type")).toBe("Draw as");
-    expect(localize(undefined, "series.no_ref", { n: 3 })).toBe("Series 3: no ha_entity – edit it in YAML below.");
+    expect(localize(undefined, "series.custom")).toBe("Custom values");
   });
 
   it("has no chart type of its own: each series has its type, nothing only some charts have", async () => {
@@ -851,6 +857,118 @@ describe("editor", () => {
     expect(single.events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a" }, { ha_entity: "sensor.b" }]);
     // Small values get a scale they move on.
     expect(gaugeScale([{ state: "0.4" }])).toEqual({ max: 1 });
+  });
+
+  it("links the ECharts guide and options; pastes JSON in a dialog as the options", async () => {
+    const { el, events } = await editor({ type: "x", span: "24h", echarts: { series: [{ data: { ha_entity: "sensor.a" } }] } });
+    const links = [...el.shadowRoot.querySelectorAll("p.label a")].map((a: any) => a.href);
+    expect(links).toEqual(["https://echarts.apache.org/handbook/en/get-started/", "https://echarts.apache.org/en/option.html"]);
+    const dialog = el.shadowRoot.querySelector("dialog.paste-dialog");
+    expect(dialog.open).toBe(false);
+    expect(el.shadowRoot.querySelector(".paste-json").textContent.trim()).toBe("Paste from JSON…");
+    el.shadowRoot.querySelector(".paste-json").click();
+    await new Promise((r) => setTimeout(r));
+    await el.updateComplete;
+    expect(dialog.open).toBe(true);
+    const field = dialog.querySelector("textarea");
+    const paste = dialog.querySelector(".paste-merge");
+    const replace = dialog.querySelector(".paste-replace");
+    // Nothing to paste yet.
+    expect(paste.disabled).toBe(true);
+    expect(replace.disabled).toBe(true);
+    // What cannot be read stays in the field, with the reason; the dialog stays open.
+    field.value = "{ formatter: function () {} }";
+    field.dispatchEvent(new Event("input"));
+    await el.updateComplete;
+    paste.click();
+    await el.updateComplete;
+    expect(dialog.querySelector(".paste-error").textContent).toContain("functions are not taken over");
+    expect(dialog.open).toBe(true);
+    expect(field.value).toBe("{ formatter: function () {} }");
+    expect(events).toHaveLength(0);
+    // Merged (also with Ctrl+Enter): the series with its entity stays, the pasted keys come in, objects key by key.
+    field.value = "option = { legend: { top: 0 }, tooltip: { trigger: 'axis' } };";
+    field.dispatchEvent(new Event("input"));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
+    await el.updateComplete;
+    expect(events.at(-1)).toEqual({
+      type: "x",
+      span: "24h",
+      echarts: { series: [{ data: { ha_entity: "sensor.a" } }], legend: { top: 0 }, tooltip: { trigger: "axis" } },
+    });
+    expect(dialog.open).toBe(false);
+    expect(dialog.querySelector(".paste-error").hidden).toBe(true);
+    const open = async (text: string) => {
+      el.setConfig(events.at(-1));
+      el.shadowRoot.querySelector(".paste-json").click();
+      await new Promise((r) => setTimeout(r));
+      await el.updateComplete;
+      // Opened again, the field is empty.
+      expect(field.value).toBe("");
+      field.value = text;
+      field.dispatchEvent(new Event("input"));
+      await el.updateComplete;
+    };
+    await open("{ legend: { left: 'center' }, series: [{ type: 'bar', data: [3] }] }");
+    paste.click();
+    // Lists such as series are replaced whole.
+    expect(events.at(-1).echarts).toEqual({ series: [{ type: "bar", data: [3] }], legend: { top: 0, left: "center" }, tooltip: { trigger: "axis" } });
+    // Replaced: only what was pasted.
+    await open("option = { xAxis: { type: 'category', data: ['Mon'] }, yAxis: {}, series: [{ type: 'bar', data: [3] }] };");
+    replace.click();
+    expect(events.at(-1)).toEqual({ type: "x", span: "24h", echarts: { xAxis: { type: "category", data: ["Mon"] }, yAxis: {}, series: [{ type: "bar", data: [3] }] } });
+    // A whole card config: its other keys come along, the card type stays.
+    await open('{"type": "other", "span": "7d", "echarts": {"series": []}}');
+    replace.click();
+    expect(events.at(-1)).toEqual({ type: "x", span: "7d", echarts: { series: [] } });
+    await open('{"span": "1d", "echarts": {"title": {"text": "T"}}}');
+    paste.click();
+    expect(events.at(-1)).toEqual({ type: "x", span: "1d", echarts: { series: [], title: { text: "T" } } });
+    // The reason in the HA language.
+    el.hass = { states: {}, locale: { language: "de" }, language: "de" };
+    el.shadowRoot.querySelector(".paste-json").click();
+    await new Promise((r) => setTimeout(r));
+    field.value = "{ a: 1\n b: 2 }";
+    field.dispatchEvent(new Event("input"));
+    await el.updateComplete;
+    paste.click();
+    await el.updateComplete;
+    expect(dialog.querySelector(".paste-error").textContent).toBe('Konnte nicht gelesen werden: "," oder "}" erwartet (Zeile 2)');
+    dialog.querySelector(".paste-cancel").click();
+    // Cancel closes without a change.
+    el.shadowRoot.querySelector(".paste-json").click();
+    await new Promise((r) => setTimeout(r));
+    const count = events.length;
+    dialog.querySelector(".paste-cancel").click();
+    expect(dialog.open).toBe(false);
+    expect(events).toHaveLength(count);
+  });
+
+  it("edits series and items without an entity: name, kind, color, stacking, a fixed number", async () => {
+    const sales = { name: "sales", type: "bar", data: [5, 20, 36] };
+    const { el, events } = await editor({ type: "x", echarts: { xAxis: { data: ["A", "B", "C"] }, series: [sales, { type: "bar", stack: "total", data: { ha_entity: "sensor.a" } }] } });
+    const row = el.shadowRoot.querySelector(".row.custom");
+    expect([row.header, row.secondary]).toEqual(["sales", "Custom values · Bars"]);
+    const form = row.querySelector("ha-form");
+    expect(form.data).toEqual({ name: "sales", type: "bar", stack: false });
+    // Kinds that work with values written in YAML; no charts of values (they take entities).
+    expect(form.schema[0].schema[1].selector.select.options.map((o: any) => o.value)).toEqual(["line", "area", "step", "smooth", "bar", "scatter"]);
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, name: "Sales", color: [255, 0, 0] } } }));
+    expect(events.at(-1).echarts.series[0]).toEqual({ name: "Sales", type: "bar", data: [5, 20, 36], itemStyle: { color: "#ff0000" } });
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, stack: true } } }));
+    expect(events.at(-1).echarts.series[0]).toEqual({ ...sales, stack: "total" });
+    form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, type: "area" } } }));
+    expect(events.at(-1).echarts.series[0]).toEqual({ ...sales, type: "line", areaStyle: {} });
+    // A fixed slice of a pie: its number, name and color; a plain number until it has more.
+    const pie = await editor({ type: "x", echarts: { series: [{ type: "pie", data: [{ ha_entity: "sensor.a" }, 5] }] } });
+    const slice = pie.el.shadowRoot.querySelectorAll(".row")[1];
+    const sliceForm = slice.querySelector("ha-form");
+    expect(sliceForm.data).toEqual({ name: "", value: 5 });
+    expect(slice.querySelector(".custom-note").hidden).toBe(true);
+    sliceForm.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { name: "", value: 7 } } }));
+    expect(pie.events.at(-1).echarts.series[0].data[1]).toBe(7);
+    sliceForm.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { name: "Rest", value: 5 } } }));
+    expect(pie.events.at(-1).echarts.series[0].data[1]).toEqual({ value: 5, name: "Rest" });
   });
 
   it("names the Data fields in the HA language", async () => {

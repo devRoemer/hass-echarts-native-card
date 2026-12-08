@@ -5,6 +5,8 @@ import { CARD_TAG } from "./card";
 import { COMBINERS, PERIODS, STATS, validateConfig } from "./config";
 import { checkShapes, findRefs, isRef, ITEM_TYPES, seriesType } from "./refs";
 import { hasText, localize, type TextKey } from "./localize";
+import { parseOption, PasteError } from "./json";
+import { deepMerge } from "./merge";
 import { formatDuration, parseDuration } from "./time";
 import type { HomeAssistant } from "./types";
 
@@ -13,6 +15,8 @@ import type { HomeAssistant } from "./types";
  * plots and candlesticks get the grouping that makes their shape. Stacking is a switch of its own (STACK_KINDS).
  */
 const SERIES_KINDS = ["line", "area", "step", "smooth", "bar", "scatter", "custom", "boxplot", "candlestick", "heatmap"];
+/** Kinds for a series with values written in YAML: bands, box plots, candlesticks and heatmaps need an entity's data. */
+const CUSTOM_KINDS = ["line", "area", "step", "smooth", "bar", "scatter"];
 /** Kinds that can be stacked on the other series with the same stack (stacked areas, stacked bars). */
 const STACK_KINDS = ["line", "area", "step", "smooth", "bar"];
 /** The stack the switch puts a series on. */
@@ -264,6 +268,7 @@ const SERIES_LABELS: Record<string, TextKey> = {
   type: "series.type",
   color: "series.color",
   stack: "series.stack",
+  value: "series.value",
   reduce: "data.reduce",
   more: "data.more",
   attribute: "data.attribute",
@@ -303,6 +308,13 @@ const FILL_CHOICES = ["null", "last", "zero"];
  * entities) and fill; time series also source, statistics, grouping and offset. Values set in YAML that the lists
  * do not have are shown as they are.
  */
+/** Why a paste could not be read, in the HA language (with its line). */
+function pasteReason(hass: HomeAssistant, e: unknown): string {
+  if (!(e instanceof PasteError)) return String((e as Error)?.message ?? e);
+  const reason = localize(hass, `paste.${e.reason}` as TextKey, e.vars);
+  return e.line === undefined ? reason : localize(hass, "paste.line", { error: reason, n: e.line });
+}
+
 /** A duration as the fields show it: numbers in YAML are milliseconds (3600000 → 1h), so writing them back stays valid. */
 const isZero = (value: unknown): boolean => {
   try {
@@ -523,6 +535,8 @@ interface SeriesRow {
   index: number;
   ref?: Record<string, any>;
   entry: Record<string, any>;
+  /** The item as written (a plain number for a fixed slice written as 5). */
+  raw?: unknown;
 }
 
 /** The span field's value: a duration, start:<unit> for a plain aligned span, SPAN_YAML for any other. */
@@ -645,12 +659,17 @@ export class HassEChartsNativeCardEditor extends LitElement {
     _config: { state: true },
     _error: { state: true },
     _yamlInvalid: { state: true },
+    _paste: { state: true },
+    _pasteError: { state: true },
   };
 
   declare hass: HomeAssistant;
   declare _config: Record<string, any>;
   declare _error?: string;
   declare _yamlInvalid?: boolean;
+  /** The text field for pasting JSON: open while a string (what is in it), closed when undefined. */
+  declare _paste?: string;
+  declare _pasteError?: string;
 
   /** Indexes of the rows that are open; a new row opens, so its fields can be filled in. */
   private open = new Set<number>();
@@ -735,6 +754,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
         index,
         ref: isRef(entry) ? entry : isRef(entry?.value) ? entry.value : undefined,
         entry: entry && typeof entry === "object" ? entry : {},
+        raw: entry,
       }));
     }
     return this.series.map((entry, index) => {
@@ -829,13 +849,99 @@ export class HassEChartsNativeCardEditor extends LitElement {
         ></ha-entity-picker>
       </div>
       <p class="label">
-        ${localize(this.hass, "echarts.title")} (<a href="https://echarts.apache.org/en/option.html" target="_blank" rel="noreferrer">${localize(this.hass, "echarts.docs")}</a>).
+        ${localize(this.hass, "echarts.title")}
+        (<a href="https://echarts.apache.org/handbook/en/get-started/" target="_blank" rel="noreferrer">${localize(this.hass, "echarts.guide")}</a>,
+        <a href="https://echarts.apache.org/en/option.html" target="_blank" rel="noreferrer">${localize(this.hass, "echarts.docs")}</a>).
         ${localize(this.hass, "echarts.hint")}
       </p>
+      <div class="paste-area">${this.renderPaste()}</div>
       <ha-yaml-editor .hass=${this.hass} .defaultValue=${this.initialOptions} @value-changed=${this.optionsChanged}></ha-yaml-editor>
       <p class="warning yaml-invalid" ?hidden=${!this._yamlInvalid}>${localize(this.hass, "echarts.invalid")}</p>
       ${this._error ? html`<p class="error">${this._error}</p>` : nothing}
     `;
+  }
+
+  /**
+   * "Paste from JSON…": a dialog to paste an ECharts option from the docs or examples into (JSON, or the JavaScript
+   * object the examples write). It replaces the options, which the YAML field then shows as YAML. A native modal
+   * dialog: it stacks over HA's edit dialog and closes with Escape, without depending on HA's own dialog element.
+   */
+  private renderPaste() {
+    return html`<div class="row-actions paste-actions">
+        <button type="button" class="text-button paste-json" aria-haspopup="dialog" @click=${this.openPaste}>${localize(this.hass, "echarts.paste")}</button>
+      </div>
+      <dialog class="paste-dialog" aria-labelledby="paste-title" @close=${this.pasteClosed}>
+        <h2 id="paste-title">${localize(this.hass, "echarts.paste_title")}</h2>
+        <p class="paste-intro">${localize(this.hass, "echarts.paste_intro")}</p>
+        <textarea
+          rows="12"
+          spellcheck="false"
+          .value=${this._paste ?? ""}
+          placeholder=${localize(this.hass, "echarts.paste_placeholder")}
+          aria-label=${localize(this.hass, "echarts.paste_title")}
+          @input=${(ev: Event) => (this._paste = (ev.target as HTMLTextAreaElement).value)}
+          @keydown=${(ev: KeyboardEvent) => {
+            // Ctrl+Enter (Cmd+Enter): paste, as in other code fields.
+            if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) this.applyPaste(this._paste ?? "", "merge");
+          }}
+        ></textarea>
+        <p class="error paste-error" role="alert" ?hidden=${!this._pasteError}>${this._pasteError ?? ""}</p>
+        <div class="paste-buttons">
+          <button type="button" class="text-button paste-cancel" @click=${this.closePaste}>${localize(this.hass, "echarts.paste_cancel")}</button>
+          <span class="paste-spacer"></span>
+          <button type="button" class="text-button paste-replace" ?disabled=${!this._paste?.trim()} @click=${() => this.applyPaste(this._paste ?? "", "replace")}>
+            ${localize(this.hass, "echarts.paste_replace")}
+          </button>
+          <button type="button" class="filled-button paste-merge" ?disabled=${!this._paste?.trim()} @click=${() => this.applyPaste(this._paste ?? "", "merge")}>
+            ${localize(this.hass, "echarts.paste_merge")}
+          </button>
+        </div>
+      </dialog>`;
+  }
+
+  private async openPaste(): Promise<void> {
+    this._paste = "";
+    this._pasteError = undefined;
+    await this.updateComplete;
+    const dialog = this.renderRoot.querySelector("dialog.paste-dialog") as HTMLDialogElement | null;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal?.();
+    (dialog.querySelector("textarea") as HTMLTextAreaElement | null)?.focus();
+  }
+
+  private closePaste(): void {
+    (this.renderRoot.querySelector("dialog.paste-dialog") as HTMLDialogElement | null)?.close?.();
+    this.pasteClosed();
+  }
+
+  /** Closed (also with Escape): nothing pasted stays for the next time. */
+  private pasteClosed(): void {
+    this._paste = undefined;
+    this._pasteError = undefined;
+  }
+
+  /** Replaces the options with the pasted ones; a whole card config ({type, echarts, …}) brings its other keys too. */
+  private applyPaste(text: string, mode: "merge" | "replace"): void {
+    let pasted: Record<string, unknown>;
+    try {
+      pasted = parseOption(text);
+    } catch (e) {
+      // The text stays in the field, to be fixed there.
+      this._pasteError = localize(this.hass, "echarts.paste_error", { error: pasteReason(this.hass, e) });
+      return;
+    }
+    this.closePaste();
+    // Merged: the pasted keys over the options (objects key by key, lists such as series replaced whole); replaced:
+    // only what was pasted. A whole card config brings its other keys (span, …) too; the card type stays.
+    const echarts = pasted.echarts;
+    const isCard = !!echarts && typeof echarts === "object" && !Array.isArray(echarts);
+    const { type: _type, ...card } = isCard ? pasted : { echarts: pasted };
+    const config = mode === "merge" ? deepMerge(this._config, card) : { ...this._config, ...card };
+    // Other series: the open rows (by position) would be other ones now.
+    if ("series" in (card.echarts as Record<string, unknown>) || mode === "replace") this.open = new Set();
+    (this.renderRoot.querySelector("ha-yaml-editor") as any)?.setValue?.(config.echarts);
+    this._yamlInvalid = false;
+    this.emit(config);
   }
 
   /**
@@ -905,14 +1011,7 @@ export class HassEChartsNativeCardEditor extends LitElement {
   }
 
   private renderRow(row: SeriesRow) {
-    if (!row.ref) {
-      // A sankey, radar or treemap has its references deeper in its data: it is edited in YAML, but it has entities.
-      const deep = !this.items && JSON.stringify(row.entry).includes('"ha_entity"');
-      const note = deep
-        ? localize(this.hass, "series.yaml", { n: row.index + 1, type: typeName(this.hass, seriesKind(row.entry)) })
-        : localize(this.hass, this.items ? "value.no_ref" : "series.no_ref", { n: row.index + 1 });
-      return html`<div class="row"><span class="note">${note}</span>${this.rowButtons(row.index)}</div>`;
-    }
+    if (!row.ref) return this.renderCustomRow(row);
     const current = row.entry.itemStyle?.color;
     const color = hexToRgb(current);
     // A color the picker cannot show (var(), EVAL) is named below it; the picker itself would show black.
@@ -976,6 +1075,87 @@ export class HassEChartsNativeCardEditor extends LitElement {
           : nothing}
       </div>
     </ha-expansion-panel>`;
+  }
+
+  /**
+   * A row without an entity of its own: values written in YAML (bars over categories, a fixed pie slice), or a sankey,
+   * radar or treemap with its entities deeper in its data. It is a row like the others, with what applies without an
+   * entity: name, how it is drawn, color and stacking; a fixed number of a pie slice or gauge needle too.
+   */
+  private renderCustomRow(row: SeriesRow) {
+    const entry = row.entry;
+    // A sankey, radar or treemap: entities in YAML; drawn as another kind it would lose its shape.
+    const deep = !this.items && JSON.stringify(entry).includes('"ha_entity"');
+    const kind = this.items ? undefined : seriesKind(entry);
+    const current = entry.itemStyle?.color;
+    const color = hexToRgb(current);
+    const yamlName = entry.name !== null && typeof entry.name === "object";
+    const name = typeof entry.name === "string" ? entry.name : "";
+    // A fixed number of a slice or needle (5, or {value: 5, name}): a field of its own.
+    const number = this.items ? (typeof row.raw === "number" ? row.raw : typeof entry.value === "number" ? entry.value : undefined) : undefined;
+    const kinds = kind === undefined || deep ? undefined : kindOptions(this.hass, CUSTOM_KINDS, kind, false);
+    const stack = kind !== undefined && !deep && STACK_KINDS.includes(kind);
+    const schema = [
+      { type: "grid", name: "", column_min_width: "120px", schema: [{ name: "name", selector: { text: {} }, ...(yamlName ? { disabled: true } : {}) }, ...(kinds ? [{ name: "type", selector: { select: { mode: "dropdown", options: kinds } } }] : []), { name: "color", selector: { color_rgb: {} } }] },
+      ...(stack ? [{ name: "stack", selector: { boolean: {} } }] : []),
+      ...(number !== undefined ? [{ name: "value", selector: { number: { mode: "box", step: "any" } } }] : []),
+    ];
+    const data = { name, ...(kinds ? { type: kind } : {}), ...(stack ? { stack: entry.stack !== undefined } : {}), ...(color ? { color } : {}), ...(number !== undefined ? { value: number } : {}) };
+    const what = deep ? localize(this.hass, "series.custom_deep") : localize(this.hass, "series.custom");
+    const header = name || (deep && kind ? typeName(this.hass, kind) : what);
+    const stackName = entry.stack !== undefined && entry.stack !== STACK ? ` (${String(entry.stack)})` : "";
+    const how = kind ? [typeName(this.hass, kind), entry.stack !== undefined ? localize(this.hass, "series.stacked") + stackName : ""].filter(Boolean).join(", ") : "";
+    const secondary = [header === what ? "" : what, how].filter(Boolean).join(" · ");
+    const note = number !== undefined ? "" : localize(this.hass, deep ? "series.custom_deep_note" : this.items ? "value.custom_note" : "series.custom_note");
+    return html`<ha-expansion-panel
+      class="row custom"
+      outlined
+      .expanded=${this.open.has(row.index)}
+      .header=${header}
+      .secondary=${secondary}
+      @expanded-changed=${(ev: CustomEvent) => this.toggled(row.index, ev)}
+    >
+      <span slot="leading-icon" class="dot" style="background: ${this.rowColor(row, color)}"></span>
+      <div slot="icons">${this.rowButtons(row.index)}</div>
+      <div class="body">
+        <ha-form
+          .hass=${this.hass}
+          .data=${data}
+          .schema=${schema}
+          .computeLabel=${(s: { name: string }) => (SERIES_LABELS[s.name] ? localize(this.hass, SERIES_LABELS[s.name]) : s.name)}
+          .computeHelper=${(s: { name: string }) => (s.name === "name" && yamlName ? localize(this.hass, "span.yaml") : s.name === "stack" ? localize(this.hass, "series.stack.helper") : undefined)}
+          @value-changed=${(ev: CustomEvent) => this.customChanged(row, ev)}
+        ></ha-form>
+        <p class="note custom-note" ?hidden=${!note}>${note}</p>
+      </div>
+    </ha-expansion-panel>`;
+  }
+
+  /** Writes the fields of a row without an entity: name, kind, color, stacking, a fixed number. */
+  private customChanged(row: SeriesRow, ev: CustomEvent): void {
+    ev.stopPropagation();
+    const value = ev.detail.value as { name?: string; type?: string; color?: number[]; stack?: boolean; value?: number };
+    const entry = row.entry;
+    const nameChanged = !(entry.name !== null && typeof entry.name === "object") && "name" in value && (value.name ?? "") !== (typeof entry.name === "string" ? entry.name : "");
+    const same = value.color && JSON.stringify(hexToRgb(entry.itemStyle?.color)) === JSON.stringify(value.color.map(Math.round));
+    const color = value.color && !same ? rgbToHex(value.color) : undefined;
+    // A bare number (a slice written as 5) becomes {value: 5, …} once it has a name or color.
+    let out: Record<string, any> = typeof row.raw === "number" ? { value: row.raw } : { ...entry };
+    if (nameChanged && value.name) out.name = value.name;
+    else if (nameChanged) delete out.name;
+    if (color) out.itemStyle = { ...(out.itemStyle ?? {}), color };
+    if (this.items) {
+      if (typeof value.value === "number" && Number.isFinite(value.value)) out.value = value.value;
+      // Still only a number: it stays a plain number.
+      this.setItem(row.index, Object.keys(out).length === 1 && typeof out.value === "number" ? out.value : out);
+      return;
+    }
+    if (value.type && value.type !== seriesKind(entry)) out = withKind(out, value.type);
+    if ("stack" in value && Boolean(value.stack) !== (entry.stack !== undefined)) {
+      if (value.stack) out.stack = this.sharedStack ?? STACK;
+      else delete out.stack;
+    }
+    this.setRows(this.series.map((s, i) => (i === row.index ? out : s)));
   }
 
   /**
@@ -1152,9 +1332,10 @@ export class HassEChartsNativeCardEditor extends LitElement {
   }
 
   /** Writes one item of a chart of values; an item left with nothing but its reference is the reference again. */
-  private setItem(index: number, item: Record<string, any>): void {
+  private setItem(index: number, item: unknown): void {
     const data = [...this.itemList];
-    data[index] = Object.keys(item).length === 1 && isRef(item.value) ? item.value : item;
+    const own = item as Record<string, any>;
+    data[index] = own && typeof own === "object" && Object.keys(own).length === 1 && isRef(own.value) ? own.value : item;
     this.setRows(data);
   }
 
@@ -1346,7 +1527,80 @@ export class HassEChartsNativeCardEditor extends LitElement {
       display: flex;
       justify-content: flex-end;
     }
-    .reset-color {
+    .paste-actions {
+      margin-top: -4px;
+    }
+    .paste-dialog {
+      width: min(640px, calc(100vw - 32px));
+      max-height: calc(100vh - 32px);
+      box-sizing: border-box;
+      padding: 24px;
+      border: none;
+      border-radius: var(--ha-dialog-border-radius, 24px);
+      background: var(--mdc-theme-surface, var(--card-background-color, #fff));
+      color: var(--primary-text-color);
+      box-shadow: var(--ha-card-box-shadow, 0 8px 32px rgba(0, 0, 0, 0.3));
+    }
+    .paste-dialog::backdrop {
+      background: rgba(0, 0, 0, 0.32);
+    }
+    .paste-dialog h2 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      font-weight: 400;
+    }
+    .paste-intro {
+      margin: 0 0 16px;
+      color: var(--secondary-text-color);
+    }
+    .paste-buttons {
+      display: flex;
+      gap: 8px;
+      margin-top: 16px;
+    }
+    .paste-spacer {
+      flex: 1;
+    }
+    .text-button:disabled {
+      opacity: 0.38;
+      cursor: default;
+    }
+    .filled-button {
+      border: none;
+      border-radius: 20px;
+      padding: 8px 20px;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 500;
+      background: var(--primary-color);
+      color: var(--text-primary-color, #fff);
+      cursor: pointer;
+    }
+    .filled-button:disabled {
+      opacity: 0.38;
+      cursor: default;
+    }
+    .filled-button:focus-visible {
+      outline: 2px solid var(--primary-color);
+      outline-offset: 2px;
+    }
+    .paste-dialog textarea {
+      box-sizing: border-box;
+      width: 100%;
+      font-family: var(--code-font-family, monospace);
+      font-size: 13px;
+      padding: 8px;
+      border: 1px solid var(--divider-color);
+      border-radius: 4px;
+      background: var(--card-background-color, transparent);
+      color: var(--primary-text-color);
+      resize: vertical;
+    }
+    .paste-error[hidden] {
+      display: none;
+    }
+    .reset-color,
+    .text-button {
       background: none;
       border: none;
       border-radius: 4px;
@@ -1358,7 +1612,9 @@ export class HassEChartsNativeCardEditor extends LitElement {
       cursor: pointer;
     }
     .reset-color:hover,
-    .reset-color:focus-visible {
+    .reset-color:focus-visible,
+    .text-button:hover,
+    .text-button:focus-visible {
       background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.08);
       outline: none;
     }
