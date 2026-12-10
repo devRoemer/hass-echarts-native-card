@@ -211,6 +211,11 @@ function shapeData(type: string, data: unknown): unknown {
   if (!Array.isArray(data) || !["candlestick", "boxplot", "custom"].includes(type)) return data;
   const out: unknown[] = [];
   for (const p of data) {
+    // A custom series with its own renderItem may get plain values: [t, y] as for a line.
+    if (type === "custom" && Array.isArray(p)) {
+      out.push(p);
+      continue;
+    }
     if (!isObject(p) || !Array.isArray(p.y)) continue;
     const y = p.y as number[];
     out.push(type === "candlestick" ? [p.x, y[0], y[3], y[2], y[1]] : [p.x, ...y]);

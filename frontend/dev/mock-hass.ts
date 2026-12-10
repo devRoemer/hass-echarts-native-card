@@ -205,7 +205,7 @@ export const ENTITIES: Record<string, MockEntity> = {
   "weather.home": {
     gen: () => "sunny",
     every: H,
-    attrs: { friendly_name: "Home", temperature: 4, temperature_unit: "°C" },
+    attrs: { friendly_name: "Home", temperature: 4, temperature_unit: "°C", wind_speed_unit: "km/h" },
   },
   // Power of single devices (treemap and sankey examples), by the UTC hour of day.
   ...Object.fromEntries(
@@ -526,7 +526,16 @@ export class MockHass {
       response[id] = {
         forecast: Array.from({ length: hourly ? 48 : 7 }, (_, i) => {
           const t = first + i * step;
-          return { datetime: new Date(t).toISOString(), temperature: round(4 + 5 * wave(t, D, -9 * H), 1), precipitation: round(Math.max(0, wave(t, 11 * H)) * 1.2, 1) };
+          // Wind: a front passes through, the wind picks up and turns from south to west and north-west.
+          const wind = 14 + 10 * wave(t, 30 * H, -6 * H);
+          return {
+            datetime: new Date(t).toISOString(),
+            temperature: round(4 + 5 * wave(t, D, -9 * H), 1),
+            precipitation: round(Math.max(0, wave(t, 11 * H)) * 1.2, 1),
+            wind_speed: round(wind, 1),
+            wind_gust_speed: round(wind * 1.5 + 3 * Math.max(0, wave(t, 5 * H)), 1),
+            wind_bearing: Math.round((200 + 110 * (0.5 + 0.5 * wave(t, 60 * H, 12 * H))) % 360),
+          };
         }),
       };
     }
