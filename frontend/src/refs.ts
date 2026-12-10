@@ -128,9 +128,12 @@ export function checkShapes(echarts: Record<string, any>, refs: FoundRef[]): voi
   }
   for (const r of refs) {
     if (r.kind !== "series") continue;
-    const type = seriesType(echarts.series?.[r.seriesIndex!]);
+    const series = echarts.series?.[r.seriesIndex!];
+    const type = seriesType(series);
     const func = r.ref.group?.func;
-    const shape = SHAPE_FOR_TYPE[type];
+    // A custom series with its own renderItem draws whatever it gets: plain values or a band.
+    const own = type === "custom" && series?.renderItem !== undefined;
+    const shape = own ? undefined : SHAPE_FOR_TYPE[type];
     const path = formatPath(r.path);
     if (r.xRef) {
       if (!PAIR_TYPES.includes(type)) throw new ConfigError(`${path}.x`, `needs series type ${PAIR_TYPES.join(", ")} (points of x and y)`);
@@ -149,7 +152,7 @@ export function checkShapes(echarts: Record<string, any>, refs: FoundRef[]): voi
       throw new ConfigError(path, `type ${type} shows values: put a reference per item, e.g. data: [{ha_entity: sensor.x}]`);
     } else if (shape && func !== shape) {
       throw new ConfigError(`${path}.group.func`, `series type ${type} needs group: {every: …, func: ${shape}}`);
-    } else if (!shape && func && TYPES_FOR_SHAPE[func]) {
+    } else if (!shape && func && TYPES_FOR_SHAPE[func] && !(own && func === "range")) {
       throw new ConfigError(`${path}.group.func`, `${func} needs series type ${TYPES_FOR_SHAPE[func]}`);
     }
   }

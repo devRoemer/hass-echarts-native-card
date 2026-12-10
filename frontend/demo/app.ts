@@ -108,6 +108,7 @@ function defaultDashboard(): Section[] {
         "pv-share-pie", // pie
         "power-flow-sankey", // sankey
         "device-power-treemap", // treemap
+        "device-power-nested-pie", // nested pies
       ),
     },
     {
@@ -116,6 +117,7 @@ function defaultDashboard(): Section[] {
         "power-heatmap", // heatmap
         "cop-over-outdoor-temperature", // points
         "weather-forecast",
+        "wind-forecast-arrows", // custom renderItem
         "month-of-statistics",
         "monthly-columns",
         "cpu-load-funnel", // funnel
