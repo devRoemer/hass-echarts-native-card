@@ -11,13 +11,14 @@ the tests for what it changes:
 | You change… | Add or update… |
 |---|---|
 | a bug | a test that fails without your fix (in the layer where the bug lives) |
-| a card option or data reference key | validation tests (valid and invalid values) in `frontend/test/core.test.ts`, behavior tests, and the row in the README table (CI checks that every key is documented) |
+| a card option or data reference key | validation tests (valid and invalid values) in `frontend/test/core.test.ts`, behavior tests, and the row in the table of the wiki page [Card options](https://github.com/devRoemer/hass-echarts-native-card/wiki/Card-options) or [Data reference](https://github.com/devRoemer/hass-echarts-native-card/wiki/Data-reference) |
 | what the card fills into the ECharts options | `frontend/test/options.test.ts`: one test that it is filled, one that the user's value wins |
 | data fetching, grouping, time handling | `frontend/test/sources.test.ts` or `core.test.ts` |
 | a chart type, range or data case | an entry in `frontend/dev/fixtures.ts`; it is rendered in Chromium with real ECharts |
 | lifecycle, interaction, layout | `frontend/e2e/behavior.spec.ts` |
 | the integration (Python) | `tests/ha/` (runs against Home Assistant); pure helpers in `tests/test_echarts_package.py` |
 | the README or `examples/` | nothing extra: every card in them is validated, and every example is rendered |
+| a chart picture of the wiki | its card in `frontend/docs-shots/wiki-shots.yaml` (validated and rendered), the same YAML on the wiki page |
 
 More rules:
 
@@ -62,10 +63,16 @@ pytest
 What the render tests do not cover: the real Home Assistant frontend around the card (edit mode, card picker, `ha-form`).
 Check those by hand in a Home Assistant instance before a release.
 
-## README and gallery screenshots
+## Documentation (wiki)
+
+The documentation is in the [GitHub wiki](https://github.com/devRoemer/hass-echarts-native-card/wiki); the README is
+the start page with the quick start. Pictures in the wiki are linked as full `raw.githubusercontent.com` URLs of
+`docs/images/`, so they follow `main`.
+
+## README, wiki and gallery screenshots
 
 `docs/images/readme/*.png` are rendered from the README
-YAML blocks marked `<!-- shot: name -->`, and `docs/images/examples/*.png` from `examples/*.yaml`, all with mock data
+YAML blocks marked `<!-- shot: name -->` and the cards in `frontend/docs-shots/wiki-shots.yaml` (the wiki's pictures), and `docs/images/examples/*.png` from `examples/*.yaml`, all with mock data
 and a frozen clock. A new marked block or example needs its two pictures, and a new example a starting `#` comment
 and an entry in `examples/README.md` (CI checks all three):
 
@@ -74,7 +81,7 @@ cd frontend
 npm run docs:screenshot
 ```
 
-Run it after changes that alter how cards look or after editing a marked README block or an example, and commit the
+Run it after changes that alter how cards look or after editing a marked README block, a wiki picture's card or an example, and commit the
 images. Entity IDs used in the docs need a mock (an alias in `frontend/dev/mock-hass.ts` is enough).
 
 ## Dev page

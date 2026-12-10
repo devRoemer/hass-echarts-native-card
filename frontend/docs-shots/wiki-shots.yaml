@@ -1,0 +1,180 @@
+# Cards whose pictures the wiki shows (docs/images/readme/<name>-dark.png and -light.png, npm run docs:screenshot).
+# The wiki pages show the same YAML next to each picture: change both together.
+
+# Recipes
+energy-today-yesterday:
+  type: custom:hass-echarts-native-card
+  span:
+    start: day
+  echarts:
+    series:
+      - type: bar
+        name: Today
+        data:
+          ha_entity: sensor.grid_energy
+          source: statistics
+          stat: change
+      - type: bar
+        name: Yesterday
+        data:
+          ha_entity: sensor.grid_energy
+          source: statistics
+          stat: change
+          offset: -1d
+
+# Recipes
+on-off:
+  type: custom:hass-echarts-native-card
+  echarts:
+    series:
+      - type: bar
+        name: Window open
+        barWidth: 100%
+        data:
+          ha_entity: binary_sensor.window
+          transform: "EVAL:(x) => x === 'on' ? 1 : 0"
+          group:
+            every: 15m
+            func: max
+    yAxis:
+      show: false
+      max: 1
+
+# Recipes
+setpoint:
+  type: custom:hass-echarts-native-card
+  echarts:
+    title:
+      text:
+        ha_entity: sensor.living_room_temperature
+    series:
+      - type: line
+        data:
+          ha_entity: sensor.living_room_temperature
+        markLine:
+          symbol: none
+          label:
+            formatter: Setpoint
+          data:
+            - yAxis:
+                ha_entity: input_number.setpoint
+
+# Recipes
+monthly:
+  type: custom:hass-echarts-native-card
+  span:
+    start: month
+    offset: -12mo
+    duration: 13mo
+  echarts:
+    series:
+      - type: bar
+        name: Monthly COP
+        data:
+          ha_entity: sensor.cop_this_month
+          source: statistics
+          stat: mean
+          group:
+            every: 1mo
+            func: last
+
+# Recipes
+donut:
+  type: custom:hass-echarts-native-card
+  echarts:
+    series:
+      - type: pie
+        radius:
+          - 40%
+          - 65%
+        data:
+          - name: Solar
+            value:
+              ha_entity: sensor.pv_energy_today
+          - name: Grid
+            value:
+              ha_entity: sensor.grid_energy_today
+
+# Your-first-chart
+step-1:
+  type: custom:hass-echarts-native-card
+  echarts:
+    series:
+      - type: line
+        data:
+          ha_entity: sensor.living_room_temperature
+
+# Your-first-chart
+step-2:
+  type: custom:hass-echarts-native-card
+  echarts:
+    series:
+      - type: line
+        name: Living room
+        data:
+          ha_entity: sensor.living_room_temperature
+      - type: line
+        name: Outdoor
+        itemStyle:
+          color: "#29b6f6"
+        data:
+          ha_entity: sensor.outdoor_temperature
+
+# Your-first-chart
+step-3:
+  type: custom:hass-echarts-native-card
+  span: 7d
+  echarts:
+    series:
+      - type: line
+        name: Living room
+        data:
+          ha_entity: sensor.living_room_temperature
+      - type: line
+        name: Outdoor
+        itemStyle:
+          color: "#29b6f6"
+        data:
+          ha_entity: sensor.outdoor_temperature
+
+# Your-first-chart
+step-4:
+  type: custom:hass-echarts-native-card
+  span: 7d
+  echarts:
+    title:
+      text: Temperatures
+    legend:
+      top: 0
+      right: 0
+    series:
+      - type: line
+        name: Living room
+        smooth: true
+        lineStyle:
+          width: 1.5
+        data:
+          ha_entity: sensor.living_room_temperature
+      - type: line
+        name: Outdoor
+        smooth: true
+        lineStyle:
+          width: 1.5
+        itemStyle:
+          color: "#29b6f6"
+        data:
+          ha_entity: sensor.outdoor_temperature
+
+# Your-first-chart
+step-5:
+  type: custom:hass-echarts-native-card
+  span:
+    start: day
+  echarts:
+    series:
+      - type: bar
+        name: Grid energy
+        data:
+          ha_entity: sensor.grid_energy
+          source: statistics
+          stat: change
