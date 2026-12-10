@@ -7,7 +7,7 @@ export type PasteReason = "object" | "unexpected" | "function" | "code" | "end" 
 const REASONS: Record<PasteReason, string> = {
   object: "expected an object ({ … })",
   unexpected: 'unexpected "{c}"',
-  function: "functions are not taken over; write them in YAML as EVAL: (see the README)",
+  function: "functions are not taken over; write them in YAML as EVAL: (see the wiki page EVAL)",
   code: '"{word}" is code, not a value',
   end: "the text ends too early",
   unclosed: "a text is not closed",

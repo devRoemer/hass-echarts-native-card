@@ -12,16 +12,6 @@ export function deepMerge(base: Record<string, any>, over: Record<string, any>):
   return out;
 }
 
-/** Reads a nested value; missing segments return undefined. */
-export function getPath(obj: unknown, path: string): unknown {
-  let cur: any = obj;
-  for (const key of path.split(".")) {
-    if (cur === null || typeof cur !== "object") return undefined;
-    cur = cur[key];
-  }
-  return cur;
-}
-
 /** Sets a nested value only if nothing is set there yet. */
 export function fillPath(obj: Record<string, any>, path: string, value: unknown): void {
   const keys = path.split(".");

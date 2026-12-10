@@ -1245,3 +1245,41 @@ test("zoomable lines of sensors that report rarely run to the window edges", asy
   expect(r.first).toBeLessThan(r.windowStart);
   expect(r.drawn).toBe(r.points);
 });
+
+test("every chart kind of the editor's \"Draw as\" draws in real ECharts (production bundle)", async ({ page }) => {
+  const errors = await openHarness(page);
+  const kinds = ["line", "area", "step", "smooth", "bar", "scatter", "custom", "boxplot", "candlestick", "heatmap", "pie", "donut", "gauge", "funnel"];
+  // The editor turns a line of one sensor into each kind; the card then draws the config it wrote.
+  const configs: Record<string, any> = await page.evaluate(async (kinds) => {
+    const Card = customElements.get("hass-echarts-native-card") as any;
+    const out: Record<string, unknown> = {};
+    for (const kind of kinds) {
+      const el = (await Card.getConfigElement()) as any;
+      el.hass = (window as any).__env.mock.hass;
+      el.setConfig({ type: "custom:hass-echarts-native-card", span: "7d", echarts: { series: [{ data: { ha_entity: "sensor.power" } }] } });
+      document.body.appendChild(el);
+      await el.updateComplete;
+      let config: unknown;
+      el.addEventListener("config-changed", (e: CustomEvent) => (config = e.detail.config));
+      // The series' "Draw as" field; pie, donut, gauge and funnel turn the chart into one of values.
+      const form = el.shadowRoot.querySelector(".row ha-form");
+      form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, type: kind } } }));
+      out[kind] = config;
+      el.remove();
+    }
+    return out;
+  }, kinds);
+  for (const kind of kinds) {
+    expect(configs[kind], kind).toBeTruthy();
+    const { index, error } = await mount(page, configs[kind]);
+    expect(error, kind).toBeUndefined();
+    // Cards draw only on screen.
+    await page.evaluate((i) => (window as any).__mounted[i].el.scrollIntoView(), index);
+    await settle(page, index);
+    const info = await inspect(page, index);
+    expect(info.fatal, kind).toBeUndefined();
+    expect(info.warnings, kind).toEqual([]);
+    expect(info.drawn[0], `${kind}: drawn items`).toBeGreaterThan(0);
+  }
+  expectNoErrors(errors);
+});

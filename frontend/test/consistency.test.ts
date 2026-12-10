@@ -5,7 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { CARD_KEYS, REF_KEYS, validateConfig } from "../src/config";
+import { validateConfig } from "../src/config";
 import { checkShapes, findRefs } from "../src/refs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -59,30 +59,25 @@ describe("documentation", () => {
   const readme = read("README.md").replace(/\r\n/g, "\n");
   const yamlBlocks = [...readme.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1]);
 
-  it("documents every card option and data reference key", () => {
-    const inTable = (key: string) => new RegExp(`^\\|[^\\n]*\`${key}\`[^\\n]*\\|`, "m");
-    for (const key of CARD_KEYS) expect(readme, key).toMatch(inTable(key));
-    for (const key of REF_KEYS) expect(readme, key).toMatch(inTable(key));
-  });
+  // The cards whose pictures the wiki shows (the wiki pages show the same YAML).
+  const wikiShots: Record<string, unknown> = parse(read("frontend/docs-shots/wiki-shots.yaml"));
 
-  it("every full card in the README is a valid config", () => {
-    const cards = yamlBlocks.map((b) => parse(b)).filter((c) => c?.type === "custom:hass-echarts-native-card");
-    expect(cards.length).toBeGreaterThanOrEqual(3);
+  it("every full card in the README and every wiki picture's card is a valid config", () => {
+    const cards = [...yamlBlocks.map((b) => parse(b)).filter((c) => c?.type === "custom:hass-echarts-native-card"), ...Object.values(wikiShots)];
+    expect(cards.length).toBeGreaterThanOrEqual(10);
     for (const card of cards) {
-      const config = validateConfig(card);
+      const config = validateConfig(card as Record<string, unknown>);
       checkShapes(config.echarts, findRefs(config.echarts, config.defaults));
     }
   });
 
-  it("every README picture rendered from YAML exists (npm run docs:screenshot)", () => {
-    const shots = [...readme.matchAll(/<!-- shot: ([\w-]+) -->\n```yaml\n/g)].map((m) => m[1]);
-    expect(shots.length).toBeGreaterThan(0);
+  it("every picture rendered from YAML exists, and every picture has its YAML (npm run docs:screenshot)", () => {
+    const shots = [...[...readme.matchAll(/<!-- shot: ([\w-]+) -->\n```yaml\n/g)].map((m) => m[1]), ...Object.keys(wikiShots)];
     for (const name of shots) {
-      for (const theme of ["dark", "light"]) {
-        expect(existsSync(resolve(ROOT, `docs/images/readme/${name}-${theme}.png`)), `${name}-${theme}.png`).toBe(true);
-        expect(readme).toContain(`docs/images/readme/${name}-${theme}.png`);
-      }
+      for (const theme of ["dark", "light"]) expect(existsSync(resolve(ROOT, `docs/images/readme/${name}-${theme}.png`)), `${name}-${theme}.png`).toBe(true);
     }
+    const pictures = readdirSync(resolve(ROOT, "docs/images/readme")).map((f) => f.replace(/-(dark|light)\.png$/, ""));
+    for (const name of pictures) expect(shots, `docs/images/readme/${name}`).toContain(name);
   });
 
   it("every example is in the gallery with its pictures and a description (npm run docs:screenshot)", () => {

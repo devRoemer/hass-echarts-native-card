@@ -8,7 +8,7 @@ import { entityIcon, icon } from "./ha-elements";
 import { t } from "./i18n";
 import type { HassEntity, HomeAssistant } from "../src/types";
 
-const README = "https://github.com/devRoemer/hass-echarts-native-card#readme";
+const HELP = "https://github.com/devRoemer/hass-echarts-native-card/wiki/The-editor";
 
 export interface Example {
   name: string;
@@ -243,7 +243,7 @@ export class DemoEditDialog extends DemoDialog {
       <div class="dialog" role="dialog" aria-modal="true" aria-label=${t(lang, "config_title")}>
         ${this.header(
           t(lang, "config_title"),
-          html`<a href=${README} target="_blank" rel="noreferrer"><ha-icon-button .path=${mdiHelpCircleOutline} .label=${t(lang, "help")}></ha-icon-button></a>`,
+          html`<a href=${HELP} target="_blank" rel="noreferrer"><ha-icon-button .path=${mdiHelpCircleOutline} .label=${t(lang, "help")}></ha-icon-button></a>`,
         )}
         <div class="content">
           <div class="editor">
