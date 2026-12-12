@@ -1,6 +1,6 @@
 {
   "name": "hass-echarts-native-card",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Home Assistant card that passes ECharts options through 1:1 and feeds them with Home Assistant data",
   "scripts": {
     "build": "tsc --noEmit && vite build",
