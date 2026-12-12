@@ -1,5 +1,8 @@
-import { defaultEChartsUrl, loadECharts } from "./echarts-loader";
+import { defaultEChartsUrl, echartsVersionOf, loadECharts, setIntegrationEChartsVersion } from "./echarts-loader";
 import { CARD_TAG, CARD_VERSION, HassEChartsNativeCard } from "./card";
+
+// The integration loads this module as …/hass-echarts-native-card.js?v=…&echarts=<version>.
+setIntegrationEChartsVersion(echartsVersionOf(import.meta.url));
 
 // With the integration, start fetching ECharts right away instead of when the first card renders.
 if (defaultEChartsUrl()) loadECharts().catch(() => undefined);

@@ -23,7 +23,16 @@ export default defineConfig({
       formats: ["es"],
       fileName: () => "hass-echarts-native-card.js",
     },
-    rollupOptions: { output: { inlineDynamicImports: true } },
+    rollupOptions: {
+      output: {
+        // The editor is a chunk of its own, loaded only when a card is edited. Everything else the card needs is in
+        // one "core" chunk that the entry and the editor both import by its hashed file name: the editor must not
+        // import the entry itself, which HA loads with ?v=…&echarts=… (another URL would run it a second time).
+        // Hashed names keep browsers from using an outdated chunk (the integration serves them with long caching).
+        chunkFileNames: "hass-echarts-native-card-[name]-[hash].js",
+        manualChunks: (id) => (/\/src\/(index|editor|json)\.ts$/.test(id) ? undefined : "core"),
+      },
+    },
   },
   test: {
     environment: "node",

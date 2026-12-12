@@ -134,9 +134,11 @@ Whatever the user sets always wins (theme below the option, filled values only w
 1. One ECharts instance per card (SVG renderer): data updates merge the series data, full option updates only on config or live-value changes; `dispose()` on removal. A language change creates a new chart (the locale is fixed per instance).
 2. Renders at most once per second; live data only once the chart can show it: one pixel of the displayed range (a 7-day chart redraws once a minute, the cap). First data, resizes, zoom and statistics draw at once.
 3. Live data via the WebSocket subscription `history/stream`; statistics refresh at the pace of the period.
-4. Shared in-memory store: same history (entity, range) → one subscription for all cards; same statistics request within a minute → one call.
-5. IntersectionObserver + `visibilitychange`: hidden cards pause.
-6. No persistent cache (IndexedDB) in v1.
+4. Shared in-memory store: same history (entity, range) → one subscription for all cards; same statistics request within a minute → one call; statistics requests for the same range, period and stat made together (a card's series) → one call with all statistic ids.
+5. Statistics grouped by whole days or months are requested as `day`/`month` when HA's server-side reduction gives the same values (`avg` of `mean` over one day/month, `min` of `min`, `max` of `max`, `sum` of `change`, `last` of `state`/`sum`; no transform, offset or other time zone): 15 monthly averages are 15 rows instead of ~11,000.
+6. IntersectionObserver + `visibilitychange`: hidden cards pause.
+7. No persistent cache (IndexedDB) in v1.
+8. The editor is a chunk of its own, loaded only when a card is edited; the card's code is a "core" chunk with a hashed name that the entry and the editor share.
 
 ## Loading ECharts
 

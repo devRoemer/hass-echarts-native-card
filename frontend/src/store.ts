@@ -1,9 +1,9 @@
 // Shared in-memory store: identical history requests from several cards share one subscription, identical
-// statistics requests one call.
+// statistics requests one call, and statistics requests for the same range made together one call for all entities.
 
 import type { Period, Stat } from "./config";
 import { HistoryFeed, type HistoryFeedKey } from "./sources/history";
-import { fetchStatistics } from "./sources/statistics";
+import { fetchStatisticsMany } from "./sources/statistics";
 import type { HomeAssistant, Point } from "./types";
 
 const feeds = new Map<string, HistoryFeed>();
@@ -52,8 +52,42 @@ const STATISTICS_REUSE = 60_000;
 const statistics = new Map<string, { at: number; result: Promise<Point[]> }>();
 
 /**
- * `fetchStatistics`, shared between cards: identical requests (entity, period, stat, range to the minute) made
- * within STATISTICS_REUSE get the same answer. Statistics change at most every 5 minutes, so nothing goes stale.
+ * Requests for the same range, period and stat made in the same task (the series of a card start together) go out as
+ * one WebSocket call with all their statistic ids.
+ */
+interface Batch {
+  hass: HomeAssistant;
+  start: number;
+  end: number;
+  period: Period;
+  stat: Stat;
+  waiting: Map<string, { resolve: (p: Point[]) => void; reject: (e: unknown) => void }>;
+}
+const batches = new Map<string, Batch>();
+
+function requestBatched(hass: HomeAssistant, entityId: string, start: number, end: number, period: Period, stat: Stat): Promise<Point[]> {
+  const key = JSON.stringify([period, stat, start, end]);
+  let batch = batches.get(key);
+  if (!batch) {
+    const b: Batch = { hass, start, end, period, stat, waiting: new Map() };
+    batch = b;
+    batches.set(key, b);
+    queueMicrotask(() => {
+      batches.delete(key);
+      const ids = [...b.waiting.keys()];
+      fetchStatisticsMany(b.hass, ids, b.start, b.end, b.period, b.stat).then(
+        (rows) => b.waiting.forEach((w, id) => w.resolve(rows[id])),
+        (e) => b.waiting.forEach((w) => w.reject(e)),
+      );
+    });
+  }
+  const waiting = batch.waiting;
+  return new Promise((resolve, reject) => waiting.set(entityId, { resolve, reject }));
+}
+
+/**
+ * Statistics shared between cards: identical requests (entity, period, stat, range to the minute) made within
+ * STATISTICS_REUSE get the same answer. Statistics change at most every 5 minutes, so nothing goes stale.
  */
 export function fetchStatisticsShared(hass: HomeAssistant, entityId: string, start: number, end: number, period: Period, stat: Stat): Promise<Point[]> {
   const now = Date.now();
@@ -61,7 +95,7 @@ export function fetchStatisticsShared(hass: HomeAssistant, entityId: string, sta
   const key = JSON.stringify([entityId, period, stat, Math.floor(start / 60_000), Math.floor(end / 60_000)]);
   const hit = statistics.get(key);
   if (hit) return hit.result;
-  const result = fetchStatistics(hass, entityId, start, end, period, stat);
+  const result = requestBatched(hass, entityId, start, end, period, stat);
   statistics.set(key, { at: now, result });
   // A failed request is not reused.
   result.catch(() => statistics.delete(key));
@@ -69,4 +103,7 @@ export function fetchStatisticsShared(hass: HomeAssistant, entityId: string, sta
 }
 
 /** For tests. */
-export const _clearStatistics = () => statistics.clear();
+export const _clearStatistics = () => {
+  statistics.clear();
+  batches.clear();
+};

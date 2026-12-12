@@ -15,18 +15,27 @@ export const integrationEChartsUrl = (version: string): string => `${INTEGRATION
 let loading: Promise<any> | undefined;
 let loadedFrom: string | undefined;
 
-/** The ECharts version the integration installed, passed as ?echarts=… on the card's module URL. */
-function integrationEChartsVersion(): string | undefined {
+/**
+ * The ECharts version the integration installed, passed as ?echarts=… on the card's module URL. The entry module
+ * reads it from its own URL: this module sits in a chunk whose URL carries no query.
+ */
+let integrationVersion: string | undefined;
+
+/** The ?echarts=… of a module URL (undefined without one). */
+export function echartsVersionOf(moduleUrl: string): string | undefined {
   try {
-    return new URL(import.meta.url).searchParams.get("echarts") ?? undefined;
+    return new URL(moduleUrl).searchParams.get("echarts") ?? undefined;
   } catch {
     return undefined;
   }
 }
 
+export function setIntegrationEChartsVersion(version: string | undefined): void {
+  integrationVersion = version;
+}
+
 export function defaultEChartsUrl(): string | undefined {
-  const version = integrationEChartsVersion();
-  return version ? integrationEChartsUrl(version) : undefined;
+  return integrationVersion ? integrationEChartsUrl(integrationVersion) : undefined;
 }
 
 function injectScript(url: string): Promise<void> {
