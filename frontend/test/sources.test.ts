@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { completeRef, type DataRef } from "../src/config";
 import { createSource, PastData, SeriesSource } from "../src/data";
 import { HistoryFeed } from "../src/sources/history";
-import { defaultStat, fetchStatistics } from "../src/sources/statistics";
+import { defaultStat, fetchPeriod, fetchStatistics, withFetchPeriod } from "../src/sources/statistics";
 import { _clearStatistics, _feedCount, acquireHistory, fetchStatisticsShared } from "../src/store";
 import type { HassEntity, HomeAssistant } from "../src/types";
 
@@ -256,6 +256,117 @@ describe("store", () => {
     vi.setSystemTime(NOW + 61_000);
     await fetchStatisticsShared(hass, "sensor.a", NOW - 24 * H, NOW, "hour", "mean");
     expect(hass.ws).toHaveLength(3);
+  });
+});
+
+describe("batched statistics", () => {
+  it("sends requests for the same range, period and stat made together as one call", async () => {
+    const hass = fakeHass({}, { "sensor.a": [{ start: NOW - H, end: NOW, change: 1 }], "sensor.b": [{ start: NOW - H, end: NOW, change: 2 }] });
+    const [a, b, c] = await Promise.all([
+      fetchStatisticsShared(hass, "sensor.a", NOW - D, NOW, "day", "change"),
+      fetchStatisticsShared(hass, "sensor.b", NOW - D, NOW, "day", "change"),
+      fetchStatisticsShared(hass, "sensor.a", NOW - D, NOW, "day", "max"),
+    ]);
+    expect(hass.ws).toHaveLength(2);
+    expect(hass.ws[0]).toMatchObject({ statistic_ids: ["sensor.a", "sensor.b"], types: ["change"] });
+    expect(hass.ws[1]).toMatchObject({ statistic_ids: ["sensor.a"], types: ["max"] });
+    expect(a).toEqual([[NOW - H / 2, 1]]);
+    expect(b).toEqual([[NOW - H / 2, 2]]);
+    // An id HA has no statistics for gets no rows.
+    expect(c).toEqual([[NOW - H / 2, null]]);
+  });
+
+  it("does not batch requests made in different tasks or for other ranges", async () => {
+    const hass = fakeHass({}, {});
+    await fetchStatisticsShared(hass, "sensor.a", NOW - D, NOW, "hour", "mean");
+    await fetchStatisticsShared(hass, "sensor.b", NOW - D, NOW, "hour", "mean");
+    await Promise.all([fetchStatisticsShared(hass, "sensor.c", NOW - D, NOW, "hour", "mean"), fetchStatisticsShared(hass, "sensor.d", NOW - 2 * D, NOW, "hour", "mean")]);
+    expect(hass.ws.map((m) => m.statistic_ids)).toEqual([["sensor.a"], ["sensor.b"], ["sensor.c"], ["sensor.d"]]);
+  });
+
+  it("rejects every request of a failed call and does not reuse it", async () => {
+    const hass = fakeHass();
+    let fail = true;
+    hass.callWS = async (msg: any) => {
+      hass.ws.push(msg);
+      if (fail) throw new Error("boom");
+      return {} as any;
+    };
+    const results = await Promise.allSettled([
+      fetchStatisticsShared(hass, "sensor.a", NOW - D, NOW, "hour", "mean"),
+      fetchStatisticsShared(hass, "sensor.b", NOW - D, NOW, "hour", "mean"),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(hass.ws).toHaveLength(1);
+    fail = false;
+    await flush();
+    await expect(fetchStatisticsShared(hass, "sensor.a", NOW - D, NOW, "hour", "mean")).resolves.toEqual([]);
+    expect(hass.ws).toHaveLength(2);
+  });
+});
+
+describe("fetchPeriod", () => {
+  const stats = (fields: Partial<DataRef>, stat: Parameters<typeof fetchPeriod>[1], card = "Europe/Berlin", server = "Europe/Berlin") =>
+    fetchPeriod(ref({ source: "statistics", ...fields }), stat, card, server);
+
+  it("asks HA for days or months when the group gives the same values", () => {
+    expect(stats({ group: { every: "1mo", func: "avg" } }, "mean")).toBe("month");
+    expect(stats({ group: { every: "1d", func: "avg" } }, "mean")).toBe("day");
+    expect(stats({ group: { every: "3mo", func: "max" } }, "max")).toBe("month");
+    expect(stats({ group: { every: "1y", func: "min" } }, "min")).toBe("month");
+    expect(stats({ group: { every: "7d", func: "sum" } }, "change")).toBe("day");
+    expect(stats({ group: { every: "1w", func: "sum" } }, "change")).toBe("day");
+    expect(stats({ group: { every: "1d", func: "last" } }, "state")).toBe("day");
+    expect(stats({ group: { every: "1mo", func: "last" } }, "sum")).toBe("month");
+    expect(stats({ period: "5minute", group: { every: "1d", func: "max" } }, "max")).toBe("day");
+  });
+
+  it("keeps the period when the values would differ", () => {
+    // An average of several days or months is not the average of their hours.
+    expect(stats({ group: { every: "3mo", func: "avg" } }, "mean")).toBe("hour");
+    expect(stats({ group: { every: "2d", func: "avg" } }, "mean")).toBe("hour");
+    // Other function/stat pairs need the finer rows.
+    for (const [func, stat] of [["last", "mean"], ["median", "mean"], ["max", "mean"], ["first", "state"], ["sum", "mean"], ["avg", "max"]] as const) {
+      expect(stats({ group: { every: "1d", func } }, stat)).toBe("hour");
+    }
+    // Buckets that are not whole days or months, or no buckets.
+    expect(stats({ group: { every: "12h", func: "max" } }, "max")).toBe("hour");
+    expect(stats({ group: { every: "36h", func: "max" } }, "max")).toBe("hour");
+    expect(stats({ group: { func: "raw" } }, "max")).toBe("hour");
+    expect(stats({}, "max")).toBe("hour");
+    // Never finer than configured.
+    expect(stats({ period: "month", group: { every: "1d", func: "max" } }, "max")).toBe("month");
+    expect(stats({ period: "day", group: { every: "1mo", func: "max" } }, "max")).toBe("month");
+  });
+
+  it("keeps the period with a transform, an offset, another time zone or combined entities", () => {
+    const g = { every: "1d", func: "max" as const };
+    expect(stats({ group: g, transform: "EVAL:(x) => x * 2" }, "max")).toBe("hour");
+    expect(stats({ group: g, offset: "-1d" }, "max")).toBe("hour");
+    expect(stats({ group: g }, "max", "Europe/Berlin", "UTC")).toBe("hour");
+    expect(stats({ group: g, entities: ["sensor.a", "sensor.b"], combine: "max" }, "max")).toBe("hour");
+    // A sum of changes adds up the same per hour or per day, combined or not.
+    expect(stats({ group: { every: "1d", func: "sum" }, entities: ["sensor.a", "sensor.b"], combine: "diff" }, "change")).toBe("day");
+    expect(stats({ group: { every: "1d", func: "sum" }, entities: ["sensor.a", "sensor.b"], combine: "avg" }, "change")).toBe("hour");
+  });
+
+  it("withFetchPeriod: only for statistics sources, with each entity's default stat", () => {
+    const hass = fakeHass({
+      "sensor.t": { attributes: { state_class: "measurement" } },
+      "sensor.m": { attributes: { state_class: "total_increasing" } },
+    });
+    hass.config.time_zone = "Europe/Berlin";
+    const monthly = ref({ ha_entity: "sensor.t", entities: ["sensor.t"], source: "statistics", group: { every: "1mo", func: "avg" } });
+    expect(withFetchPeriod(monthly, hass, "Europe/Berlin")).toEqual({ ...monthly, period: "month" });
+    expect(withFetchPeriod(monthly, hass, "UTC")).toBe(monthly);
+    const auto = { ...monthly, source: "auto" as const };
+    expect(withFetchPeriod(auto, hass, "Europe/Berlin")).toBe(auto);
+    // A meter's default stat is state: an average of states is not reduced.
+    const meter = ref({ ha_entity: "sensor.m", entities: ["sensor.m"], source: "statistics", group: { every: "1d", func: "last" } });
+    expect(withFetchPeriod(meter, hass, "Europe/Berlin").period).toBe("day");
+    // Entities whose default stats differ keep the period.
+    const mixed = ref({ ha_entity: "sensor.t", entities: ["sensor.t", "sensor.m"], combine: "sum", source: "statistics", group: { every: "1d", func: "sum" } });
+    expect(withFetchPeriod(mixed, hass, "Europe/Berlin")).toBe(mixed);
   });
 });
 

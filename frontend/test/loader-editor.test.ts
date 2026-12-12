@@ -89,9 +89,15 @@ describe("loadECharts", () => {
   });
 
   it("finds the integration's ECharts version on the module URL", async () => {
-    const { defaultEChartsUrl, integrationEChartsUrl } = await import("../src/echarts-loader");
-    // In tests the module URL has no ?echarts=, like a card loaded without the integration.
+    const { defaultEChartsUrl, echartsVersionOf, integrationEChartsUrl, setIntegrationEChartsVersion } = await import("../src/echarts-loader");
+    // Without ?echarts= on the module URL (a card loaded without the integration) there is no default.
     expect(defaultEChartsUrl()).toBeUndefined();
+    expect(echartsVersionOf("https://ha.local/hass_echarts_native_card/card/hass-echarts-native-card.js?v=1.6.0-abc&echarts=6.1.0")).toBe("6.1.0");
+    expect(echartsVersionOf("https://ha.local/card.js?v=1")).toBeUndefined();
+    expect(echartsVersionOf("not a url")).toBeUndefined();
+    setIntegrationEChartsVersion("6.1.0");
+    expect(defaultEChartsUrl()).toBe("/hass_echarts_native_card/echarts/echarts-6.1.0.js");
+    setIntegrationEChartsVersion(undefined);
     expect(integrationEChartsUrl("6.1.0")).toBe("/hass_echarts_native_card/echarts/echarts-6.1.0.js");
   });
 });

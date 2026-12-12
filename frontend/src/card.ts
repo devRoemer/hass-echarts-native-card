@@ -4,6 +4,7 @@ import { EChartsLoadError, loadECharts } from "./echarts-loader";
 import { localize, toolboxTexts } from "./localize";
 import { validateConfig, type CardConfig } from "./config";
 import { createSource, type DataSource } from "./data";
+import { withFetchPeriod } from "./sources/statistics";
 import { compileEChartsEvals, compileEval, compileServiceData, type EvalScope } from "./eval";
 import { echartsLocale } from "./format";
 import { buildOptions, dataUpdate, entityName, liveNumber, liveText, refAt, type BuildContext } from "./options";
@@ -349,7 +350,9 @@ export class HassEChartsNativeCard extends LitElement {
     for (const r of this.refs) {
       if (!hasSource(r)) continue;
       let shown = false;
-      const source = createSource(() => this._hass!, r.ref, this.range, live, () => {
+      // Statistics grouped by day or month come from HA already reduced (see fetchPeriod).
+      const ref = withFetchPeriod(r.ref, this._hass, tz);
+      const source = createSource(() => this._hass!, ref, this.range, live, () => {
         this.dirtyData = true;
         // A value reduced from the span outside the series' data (a markLine at the average): not in a data update.
         if ((r.kind === "number" || r.kind === "scalar") && !inSeriesData(r)) this.dirtyReduced = true;
