@@ -1,0 +1,87 @@
+# Nested pies: each floor's average power today in the middle, its devices in the ring around it, in shades of the floor's color (reduce: avg, combine).
+type: custom:hass-echarts-native-card
+span:
+  start: day
+echarts:
+  # The legend explains the floors (inner pie); the labels name the devices (outer ring).
+  legend:
+    data:
+      - Ground floor
+      - Basement
+      - Upstairs
+  series:
+    # Both pies share a center a little above the middle, which leaves room for the legend.
+    # Inner pie: the floors, each the sum of its devices.
+    - type: pie
+      center: [50%, 45%]
+      radius:
+        - 0
+        - 30%
+      label:
+        show: false
+      data:
+        - name: Ground floor
+          itemStyle:
+            color: "#1e88e5"
+          value:
+            ha_entity: [sensor.power_fridge, sensor.power_tv, sensor.power_lights]
+            combine: sum
+            reduce: avg
+        - name: Basement
+          itemStyle:
+            color: "#ef6c00"
+          value:
+            ha_entity: [sensor.power_heat_pump, sensor.power_washer]
+            combine: sum
+            reduce: avg
+        - name: Upstairs
+          itemStyle:
+            color: "#43a047"
+          value:
+            ha_entity: sensor.power_office
+            reduce: avg
+    # Outer ring: the devices, in the same order, so each sits around its floor.
+    - type: pie
+      center: [50%, 45%]
+      radius:
+        - 39%
+        - 56%
+      label:
+        formatter: "{b}\n{d} %"
+      data:
+        - name: Fridge
+          itemStyle:
+            color: "#64b5f6"
+          value:
+            ha_entity: sensor.power_fridge
+            reduce: avg
+        - name: TV
+          itemStyle:
+            color: "#90caf9"
+          value:
+            ha_entity: sensor.power_tv
+            reduce: avg
+        - name: Lights
+          itemStyle:
+            color: "#bbdefb"
+          value:
+            ha_entity: sensor.power_lights
+            reduce: avg
+        - name: Heat pump
+          itemStyle:
+            color: "#ffa726"
+          value:
+            ha_entity: sensor.power_heat_pump
+            reduce: avg
+        - name: Washing machine
+          itemStyle:
+            color: "#ffcc80"
+          value:
+            ha_entity: sensor.power_washer
+            reduce: avg
+        - name: Office
+          itemStyle:
+            color: "#81c784"
+          value:
+            ha_entity: sensor.power_office
+            reduce: avg

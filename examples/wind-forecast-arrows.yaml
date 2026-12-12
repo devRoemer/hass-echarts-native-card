@@ -1,0 +1,77 @@
+# Wind forecast for the next 48 hours from weather.get_forecasts: speed and gusts as lines, the direction as arrows along the speed line (a custom series with its own renderItem, like the ECharts wind barb example).
+type: custom:hass-echarts-native-card
+span:
+  start: hour
+  duration: 48h
+echarts:
+  yAxis:
+    # The service response has no unit; write your weather entity's wind_speed_unit here and in the tooltips.
+    - axisLabel:
+        formatter: "{value} km/h"
+      # Room above the lines for the arrows, rounded up to tens.
+      max: "EVAL:(v) => Math.ceil(v.max * 1.15 / 10) * 10"
+    # The direction (0–360°) on an axis of its own, hidden, so it does not stretch the speed axis.
+    - show: false
+      min: 0
+      max: 360
+  series:
+    - type: line
+      name: Wind
+      smooth: true
+      tooltip:
+        valueFormatter: "EVAL:(v) => v + ' km/h'"
+      areaStyle:
+        opacity: 0.15
+      data:
+        ha_entity: weather.home
+        source: service
+        service: weather.get_forecasts
+        service_data:
+          type: hourly
+        map: "EVAL:(r) => r['weather.home'].forecast.map((f) => [f.datetime, f.wind_speed])"
+    - type: line
+      name: Gusts
+      smooth: true
+      tooltip:
+        valueFormatter: "EVAL:(v) => v + ' km/h'"
+      lineStyle:
+        type: dotted
+      data:
+        ha_entity: weather.home
+        source: service
+        service: weather.get_forecasts
+        service_data:
+          type: hourly
+        map: "EVAL:(r) => r['weather.home'].forecast.map((f) => [f.datetime, f.wind_gust_speed])"
+    # The arrows: one every 3 hours, on the wind line, pointing where the wind blows to.
+    # wind_bearing is where it comes from (0 = north, clockwise); the arrow path points east.
+    - type: custom
+      name: Direction
+      yAxisIndex: 1
+      # The theme's text color: dark in light mode, light in dark mode.
+      itemStyle:
+        color: var(--secondary-text-color)
+      tooltip:
+        valueFormatter: "EVAL:(v) => v + '°'"
+      renderItem: >-
+        EVAL:(params, api) => {
+          if (params.dataIndex % 3) return;
+          const wind = chart.getOption().series[0].data[params.dataIndex];
+          if (!wind) return;
+          const size = 16;
+          return {
+            type: 'path',
+            shape: { pathData: 'M31 16l-15-15v9h-26v12h26v9z', x: -size / 2, y: -size / 2, width: size, height: size },
+            // x from this series, y from the wind line on the first axis (this series has its own hidden axis).
+            position: [api.coord([api.value(0), 0])[0], chart.convertToPixel({ yAxisIndex: 0 }, wind[1])],
+            rotation: (-90 - api.value(1)) * Math.PI / 180,
+            style: { fill: api.visual('color') },
+          };
+        }
+      data:
+        ha_entity: weather.home
+        source: service
+        service: weather.get_forecasts
+        service_data:
+          type: hourly
+        map: "EVAL:(r) => r['weather.home'].forecast.map((f) => [f.datetime, f.wind_bearing])"

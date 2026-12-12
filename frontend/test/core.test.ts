@@ -852,6 +852,13 @@ describe("EVAL and shape checks", () => {
     expect(() => check({ series: [{ type: "candlestick", data: g("range") }] })).toThrow(/candlestick needs group: {every: …, func: ohlc}/);
     expect(() => check({ series: [{ type: "line", data: g("box") }] })).toThrow(/box needs series type boxplot/);
     expect(() => check({ series: [{ type: "custom", data: g("range") }] })).not.toThrow();
+    expect(() => check({ series: [{ type: "custom", data: g("avg") }] })).toThrow(/custom needs group: {every: …, func: range}/);
+    // With its own renderItem, a custom series takes plain values (or a band), but no other shape.
+    const own = (data: unknown) => ({ series: [{ type: "custom", renderItem: "EVAL:() => undefined", data }] });
+    expect(() => check(own({ ha_entity: "sensor.a" }))).not.toThrow();
+    expect(() => check(own(g("avg")))).not.toThrow();
+    expect(() => check(own(g("range")))).not.toThrow();
+    expect(() => check(own(g("ohlc")))).toThrow(/ohlc needs series type candlestick/);
     expect(() => check({ series: [{ type: "heatmap", data: { ...g("avg"), pivot: "week" } }] })).not.toThrow();
     // A pie's slices are values, not time series.
     expect(() => check({ series: [{ type: "pie", data: [{ ha_entity: "sensor.a" }] }] })).not.toThrow();
