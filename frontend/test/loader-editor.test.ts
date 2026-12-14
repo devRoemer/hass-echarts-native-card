@@ -359,12 +359,12 @@ describe("editor", () => {
   it("adds into a shared stack, keeps stack names, notes series a chart of values does not list", async () => {
     const stacked = { type: "bar", stack: "power", data: { ha_entity: "sensor.a" } };
     const { el, events } = await editor({ type: "x", echarts: { series: [stacked] } });
-    el.shadowRoot.querySelector("ha-entity-picker.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.b" } }));
+    el.shadowRoot.querySelector("ha-form.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.b" } } }));
     expect(events.at(-1).echarts.series[1]).toEqual({ type: "bar", stack: "power", data: { ha_entity: "sensor.b" } });
     expect(el.shadowRoot.querySelector(".row").secondary).toContain("(power)");
     // Only some series stacked: a new one is not.
     const some = await editor({ type: "x", echarts: { series: [stacked, { type: "bar", data: { ha_entity: "sensor.c" } }] } });
-    some.el.shadowRoot.querySelector("ha-entity-picker.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.b" } }));
+    some.el.shadowRoot.querySelector("ha-form.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.b" } } }));
     expect(some.events.at(-1).echarts.series[2].stack).toBeUndefined();
     // name: (empty in YAML) can be typed over.
     const unnamed = await editor({ type: "x", echarts: { series: [{ name: null, data: { ha_entity: "sensor.a" } }] } });
@@ -522,13 +522,16 @@ describe("editor", () => {
 
   it("adds a series for the entity picked below the list, drawn like the others, and removes series", async () => {
     const { el, events } = await editor({ type: "x", echarts: { series: [{ type: "bar", data: { ha_entity: "sensor.a" } }] } });
-    const picker = el.shadowRoot.querySelector("ha-entity-picker.add");
-    picker.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "" } }));
+    const picker = el.shadowRoot.querySelector("ha-form.add");
+    expect(picker.schema).toEqual([{ name: "entity", selector: { entity: {} } }]);
+    picker.dispatchEvent(new CustomEvent("value-changed", { detail: { value: {} } }));
+    picker.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "" } } }));
     expect(events).toHaveLength(0);
-    picker.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.b" } }));
+    picker.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.b" } } }));
     expect(events.at(-1).echarts.series).toEqual([{ type: "bar", data: { ha_entity: "sensor.a" } }, { type: "bar", data: { ha_entity: "sensor.b" } }]);
-    expect(picker.value).toBe("");
     await el.updateComplete;
+    // Empty again for the next one.
+    expect(picker.data).toEqual({});
     el.shadowRoot.querySelectorAll("ha-icon-button.remove")[0].click();
     expect(events.at(-1).echarts.series).toEqual([{ type: "bar", data: { ha_entity: "sensor.b" } }]);
     // A single series object (ECharts allows it) is a list of one.
@@ -609,7 +612,7 @@ describe("editor", () => {
     await el.updateComplete;
     const root = el.shadowRoot;
     expect(root.querySelector(".series .label").textContent).toBe("Datenreihen");
-    expect(root.querySelector("ha-entity-picker.add").label).toBe("Datenreihe hinzufügen");
+    expect(root.querySelector("ha-form.add").computeLabel()).toBe("Datenreihe hinzufügen");
     expect(root.querySelector("ha-icon-button.remove").label).toBe("Datenreihe entfernen");
     expect(root.querySelectorAll(".row")[1].header).toBe("Eigene Werte");
     const form = root.querySelector(".row ha-form");
@@ -812,7 +815,7 @@ describe("editor", () => {
     expect(withKind({ type: "scatter", data: { ha_entity: "sensor.a", x: { ha_entity: "sensor.b" } } }, "line").data.x).toEqual({ ha_entity: "sensor.b" });
     // A new series of an x/y chart pairs with the same x values; the list offers no bars or charts of values.
     const pairs = await editor({ type: "x", echarts: { series: [{ type: "scatter", data: { ha_entity: "sensor.a", x: { ha_entity: "sensor.b" } } }] } });
-    pairs.el.shadowRoot.querySelector("ha-entity-picker.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.c" } }));
+    pairs.el.shadowRoot.querySelector("ha-form.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.c" } } }));
     expect(pairs.events.at(-1).echarts.series[1]).toEqual({ type: "scatter", data: { ha_entity: "sensor.c", x: { ha_entity: "sensor.b" } } });
     const kinds = JSON.stringify(pairs.el.shadowRoot.querySelector(".row ha-form").schema);
     expect(kinds).not.toContain('"value":"bar"');
@@ -859,7 +862,7 @@ describe("editor", () => {
     expect(applyDataValues(summed, dataValues(summed, false), { ...dataValues(summed, false), reduce: "last" })).toEqual({ ha_entity: "sensor.e" });
     // A single item (data: {ha_entity}) is a list of one: adding keeps it.
     const single = await editor({ type: "x", echarts: { series: [{ type: "pie", data: { ha_entity: "sensor.a" } }] } });
-    single.el.shadowRoot.querySelector("ha-entity-picker.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.b" } }));
+    single.el.shadowRoot.querySelector("ha-form.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.b" } } }));
     expect(single.events.at(-1).echarts.series[0].data).toEqual([{ ha_entity: "sensor.a" }, { ha_entity: "sensor.b" }]);
     // Small values get a scale they move on.
     expect(gaugeScale([{ state: "0.4" }])).toEqual({ max: 1 });
