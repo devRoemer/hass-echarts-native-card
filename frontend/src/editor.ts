@@ -259,7 +259,8 @@ function seriesSchema(typeOptions: { value: string; label: string }[] | undefine
 
 /**
  * The empty entity field below the rows. An entity selector in ha-form, not ha-entity-picker itself: ha-form loads the
- * picker it needs, and the card does not depend on HA's internal elements.
+ * picker when it renders (HA defines ha-entity-picker only once something imports it), and the selector schema is
+ * the interface HA documents for card editors.
  */
 const ADD_SCHEMA = [{ name: "entity", selector: { entity: {} } }];
 
