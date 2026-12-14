@@ -257,6 +257,12 @@ function seriesSchema(typeOptions: { value: string; label: string }[] | undefine
   ];
 }
 
+/**
+ * The empty entity field below the rows. An entity selector in ha-form, not ha-entity-picker itself: ha-form loads the
+ * picker it needs, and the card does not depend on HA's internal elements.
+ */
+const ADD_SCHEMA = [{ name: "entity", selector: { entity: {} } }];
+
 /** The "Draw as" of a chart of values: one field above its rows, the same choices as a series' (back to time series). */
 function chartKindSchema(typeOptions: { value: string; label: string }[]) {
   return [{ name: "type", selector: { select: { mode: "dropdown", options: typeOptions } } }];
@@ -673,6 +679,8 @@ export class HassEChartsNativeCardEditor extends LitElement {
 
   /** Indexes of the rows that are open; a new row opens, so its fields can be filled in. */
   private open = new Set<number>();
+  /** The data of the empty entity field; a new object empties it again after an entity was picked. */
+  private addData: { entity?: string } = {};
 
   /** Whether HA's drag and drop (ha-sortable) is there; HA defines it with the editors that use it. */
   private get sortable(): boolean {
@@ -840,13 +848,14 @@ export class HassEChartsNativeCardEditor extends LitElement {
             ></ha-form>`
           : nothing}
         ${this.renderRows()}
-        <ha-entity-picker
+        <ha-form
           class="add"
           .hass=${this.hass}
-          .label=${localize(this.hass, this.items ? "series.add_item" : "series.add")}
-          .value=${""}
+          .data=${this.addData}
+          .schema=${ADD_SCHEMA}
+          .computeLabel=${() => localize(this.hass, this.items ? "series.add_item" : "series.add")}
           @value-changed=${this.addPicked}
-        ></ha-entity-picker>
+        ></ha-form>
       </div>
       <p class="label">
         ${localize(this.hass, "echarts.title")}
@@ -1339,12 +1348,13 @@ export class HassEChartsNativeCardEditor extends LitElement {
     this.setRows(data);
   }
 
-  /** Like HA's own editors: picking an entity in the empty picker below the list adds a series for it. */
+  /** Like HA's own editors: picking an entity in the empty field below the list adds a series for it. */
   private addPicked(ev: CustomEvent): void {
     ev.stopPropagation();
-    const entity = ev.detail?.value;
-    if (!entity) return;
-    (ev.target as any).value = "";
+    const entity = ev.detail?.value?.entity;
+    if (typeof entity !== "string" || !entity) return;
+    this.addData = {};
+    this.requestUpdate();
     this.addRow(entity);
   }
 

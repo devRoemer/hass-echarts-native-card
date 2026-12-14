@@ -26,12 +26,15 @@
 
 ## Quick start
 
-1. Add this repository to Home Assistant:
+1. Search for **ECharts Native Card** in the Home Assistant marketplace (or HACS), download it and restart Home
+   Assistant.
+
+   The search finds it once [hacs/default#15408](https://github.com/hacs/default/pull/15408) is merged. Until then,
+   add this repository first, with this button:
 
    [![Open this repository in your Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=devRoemer&repository=hass-echarts-native-card&category=integration)
 
-   or add `https://github.com/devRoemer/hass-echarts-native-card` as type *Integration* in the Home Assistant
-   marketplace (or HACS). Download **ECharts Native Card** and restart Home Assistant.
+   or by adding `https://github.com/devRoemer/hass-echarts-native-card` as a custom repository of type *Integration*.
 2. **Settings → Devices & services → Add integration → ECharts Native Card.** Pick the ECharts version (latest is
    preselected); Home Assistant downloads it and serves it locally ([versions and updates](https://github.com/devRoemer/hass-echarts-native-card/wiki/Installation#echarts-versions-and-updates)).
 3. Reload the browser, add *ECharts Native Card* to a dashboard, switch to the code editor and paste:

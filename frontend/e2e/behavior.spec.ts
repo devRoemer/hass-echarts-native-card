@@ -1130,7 +1130,7 @@ test("the editor lists the series, adds and removes them (production bundle)", a
     const renamed = configs.at(-1).echarts.series[0];
     el.setConfig(configs.at(-1));
     await el.updateComplete;
-    el.shadowRoot.querySelector("ha-entity-picker.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.humidity" } }));
+    el.shadowRoot.querySelector("ha-form.add").dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.humidity" } } }));
     el.setConfig(configs.at(-1));
     await el.updateComplete;
     const afterAdd = rows();
