@@ -1,0 +1,49 @@
+# Two grids over the same 24 hours: the room temperature on top, below it when the window was open; one tooltip for both.
+type: custom:hass-echarts-native-card
+span: 24h
+echarts:
+  legend:
+    top: 0
+  # Fixed left and right edges, so both grids line up.
+  grid:
+    - top: 36
+      left: 56
+      right: 15
+      bottom: 72
+      outerBoundsMode: none
+    - left: 56
+      right: 15
+      height: 20
+      bottom: 28
+      outerBoundsMode: none
+  xAxis:
+    - gridIndex: 0
+      axisLabel:
+        show: false
+    - gridIndex: 1
+  yAxis:
+    - gridIndex: 0
+    - gridIndex: 1
+      min: 0
+      max: 1
+      show: false
+  series:
+    - name: Living room
+      type: line
+      data:
+        ha_entity: sensor.living_room_temperature
+    - name: Window open
+      type: line
+      step: end
+      xAxisIndex: 1
+      yAxisIndex: 1
+      lineStyle:
+        width: 0
+      areaStyle:
+        opacity: 0.8
+      itemStyle:
+        color: "#039be5"
+      tooltip:
+        valueFormatter: "EVAL:(v) => (v ? 'open' : 'closed')"
+      data:
+        ha_entity: binary_sensor.window

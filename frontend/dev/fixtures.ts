@@ -678,6 +678,19 @@ export const FIXTURES: Fixture[] = [
     expect: { text: ["Y20"] },
   },
 
+  {
+    name: "two grids over time",
+    group: "type",
+    config: {
+      echarts: {
+        grid: [{ bottom: 70 }, { height: 30, bottom: 8 }],
+        xAxis: [{ gridIndex: 0 }, { gridIndex: 1 }],
+        yAxis: [{ gridIndex: 0 }, { gridIndex: 1 }],
+        series: [{ data: s("sensor.temp_living") }, { type: "line", step: "end", xAxisIndex: 1, yAxisIndex: 1, data: s("binary_sensor.window") }],
+      },
+    },
+    expect: { series: 2, axes: { x: 2, y: 2 }, drawn: { 0: 250, 1: 4 }, text: ["°C"] },
+  },
   // ── Layouts ─────────────────────────────────────────────────────────────────
   {
     name: "masonry default height",
