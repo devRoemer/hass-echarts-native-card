@@ -617,16 +617,16 @@ export const FIXTURES: Fixture[] = [
     expect: { legend: [], data: { 0: { minPoints: 100, noNull: true } } },
   },
   {
-    name: "unavailable makes gaps",
+    name: "unavailable keeps the last value (fill last is the default for history)",
     group: "data",
     config: { echarts: { series: [{ data: s("sensor.flaky") }] } },
-    expect: { data: { 0: { hasNull: true } } },
+    expect: { data: { 0: { noNull: true } } },
   },
   {
-    name: "fill last closes gaps",
+    name: "fill null makes gaps",
     group: "data",
-    config: { echarts: { series: [{ data: s("sensor.flaky", { fill: "last" }) }] } },
-    expect: { data: { 0: { noNull: true } } },
+    config: { echarts: { series: [{ data: s("sensor.flaky", { fill: "null" }) }] } },
+    expect: { data: { 0: { hasNull: true } } },
   },
   {
     name: "transform W to kW",

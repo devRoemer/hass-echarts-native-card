@@ -40,7 +40,6 @@ echarts:
         color: red
       data:
         ha_entity: sensor.heat_pump_flow_temperature
-        fill: last
     - name: Return
       type: line
       smooth: true
@@ -52,7 +51,6 @@ echarts:
         color: orange
       data:
         ha_entity: sensor.heat_pump_return_temperature
-        fill: last
     - name: Spread
       type: bar
       yAxisIndex: 1
@@ -63,7 +61,6 @@ echarts:
         opacity: 0.85
       data:
         ha_entity: sensor.heat_pump_spread
-        fill: last
         group:
           every: 2h
           func: median

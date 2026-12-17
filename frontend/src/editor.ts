@@ -2,7 +2,7 @@
 
 import { css, html, LitElement, nothing } from "lit";
 import { CARD_TAG } from "./card";
-import { COMBINERS, PERIODS, STATS, validateConfig } from "./config";
+import { COMBINERS, PERIODS, STATS, defaultFill, resolveSource, validateConfig } from "./config";
 import { checkShapes, findRefs, isRef, ITEM_TYPES, seriesType } from "./refs";
 import { hasText, localize, type TextKey } from "./localize";
 import { parseOption, PasteError } from "./json";
@@ -338,7 +338,7 @@ export function dataValues(own: Record<string, any>, timeSeries: boolean, defaul
   const ref = { ...defaults, ...own };
   const values: Record<string, unknown> = {
     attribute: ref.attribute ?? "",
-    fill: ref.fill === undefined ? "null" : String(ref.fill),
+    fill: ref.fill === undefined ? defaultFill(resolveSource(ref.source, ref.attribute)) : String(ref.fill),
   };
   if (Array.isArray(ref.ha_entity)) values.combine = ref.combine ?? "sum";
   // A slice, needle or stage: now, or reduced from the span (average, sum over the day…).
@@ -379,7 +379,6 @@ export function applyDataValues(
     else out[key] = value;
   };
   if (changed("attribute")) set("attribute", after.attribute, ["", null]);
-  if (changed("fill")) set("fill", after.fill, ["null", ""]);
   if (changed("combine")) set("combine", after.combine, ["sum", ""]);
   if (changed("reduce")) {
     set("reduce", after.reduce, ["last", ""]);
@@ -397,6 +396,11 @@ export function applyDataValues(
       // there would not fit the recent part.
       delete out.stat;
     }
+  }
+  // The default depends on the source (last for history, null for statistics), so it is decided with the new source.
+  if (changed("fill")) {
+    const merged = { ...defaults, ...out };
+    set("fill", after.fill, [defaultFill(resolveSource(merged.source, merged.attribute)), ""]);
   }
   if (changed("period")) set("period", after.period, ["hour", ""]);
   if (changed("stat")) set("stat", after.stat, [""]);
