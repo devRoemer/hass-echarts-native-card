@@ -767,7 +767,8 @@ describe("labels in the HA number format", () => {
   });
   it("a gauge shows its value with the unit", () => {
     const { options } = build({ series: [{ type: "gauge", data: [{ value: { ha_entity: "sensor.h" } }] }] });
-    expect(options.series[0].detail.formatter(55.25)).toBe("55,3 %");
+    expect(options.series[0].detail.formatter(55.25)).toBe("55,3{unit|%}");
+    expect(options.series[0].detail.rich.unit).toMatchObject({ fontSize: 16 });
     const mixed = build({ series: [{ type: "gauge", data: [{ value: { ha_entity: "sensor.h" } }, { value: { ha_entity: "sensor.t" } }] }] }).options;
     expect(mixed.series[0].detail.formatter(55.25)).toBe("55,3");
     expect(build({ series: [{ type: "gauge", detail: { formatter: "{value}" }, data: [{ value: { ha_entity: "sensor.h" } }] }] }).options.series[0].detail.formatter).toBe("{value}");

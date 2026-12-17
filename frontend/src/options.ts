@@ -389,7 +389,10 @@ function fillLabels(ctx: BuildContext, series: unknown[], bySeries: Map<number, 
     if (type === "gauge") {
       const units = new Set(items.map((x) => unitOf(hass.states[x.ref.entities[0]], x.ref.attribute)));
       const shared = units.size === 1 ? items[0] : undefined;
-      fillPath(s, "detail.formatter", (v: unknown) => valueText(hass, shared, v));
+      // The unit smaller than the number, so the value stays inside the dial's scale.
+      const unit = shared ? unitOf(hass.states[shared.ref.entities[0]], shared.ref.attribute) : undefined;
+      if (s.detail?.formatter === undefined && unit) fillPath(s, "detail.rich.unit", { fontSize: 16, padding: [0, 0, 0, 2] });
+      fillPath(s, "detail.formatter", (v: unknown) => (unit && typeof v === "number" ? `${number(shared, v)}{unit|${unit}}` : valueText(hass, shared, v)));
       return;
     }
     if (!POINT_TYPES.includes(type)) return;
