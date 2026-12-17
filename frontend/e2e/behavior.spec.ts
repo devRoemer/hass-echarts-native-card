@@ -1283,3 +1283,44 @@ test("every chart kind of the editor's \"Draw as\" draws in real ECharts (produc
   }
   expectNoErrors(errors);
 });
+
+test("hovering a lower grid of sparse points shows the time under the mouse, like the grid above", async ({ page }) => {
+  const errors = await openHarness(page);
+  const { index } = await mount(page, {
+    echarts: {
+      grid: [{ bottom: 70 }, { height: 30, bottom: 8 }],
+      xAxis: [{ gridIndex: 0 }, { gridIndex: 1 }],
+      yAxis: [{ gridIndex: 0 }, { gridIndex: 1 }],
+      // The window changes every 3 hours: a pointer snapping to its points would land up to 1.5 hours away.
+      series: [{ data: { ha_entity: "sensor.temp_living" } }, { type: "line", step: "end", xAxisIndex: 1, yAxisIndex: 1, data: { ha_entity: "binary_sensor.window" } }],
+    },
+  });
+  await settle(page, index);
+  const grid = (g: number) =>
+    page.evaluate(
+      ([i, g]) => {
+        const el = (window as any).__mounted[i].el;
+        const r = el.chart.getModel().getComponent("grid", g).coordinateSystem.getRect();
+        const b = el.shadowRoot.querySelector("#chart").getBoundingClientRect();
+        return { x: b.x + r.x, y: b.y + r.y, width: r.width, height: r.height };
+      },
+      [index, g],
+    );
+  const tooltip = () =>
+    page.evaluate((i) => {
+      const el = (window as any).__mounted[i].el;
+      const head = [...el.shadowRoot.querySelectorAll("div")].find((d: any) => (d.getAttribute("style") || "").includes("border-bottom:1px solid"));
+      return head?.parentElement?.textContent ?? "";
+    }, index);
+  const [upper, lower] = [await grid(0), await grid(1)];
+  for (const f of [0.3, 0.45]) {
+    await page.mouse.move(upper.x + upper.width * f, upper.y + upper.height / 2);
+    await page.waitForTimeout(300);
+    const above = await tooltip();
+    await page.mouse.move(lower.x + lower.width * f, lower.y + lower.height / 2);
+    await page.waitForTimeout(300);
+    expect(above).toContain("Window");
+    expect(await tooltip()).toBe(above);
+  }
+  expectNoErrors(errors);
+});

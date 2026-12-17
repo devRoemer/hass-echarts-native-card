@@ -780,6 +780,24 @@ describe("charts of several grids", () => {
     expect(build(two({}, { axisPointer: { link: [] } })).options.axisPointer).toEqual({ link: [] });
     expect(build(ts).options.axisPointer).toBeUndefined();
   });
+  it("the pointer of a further grid follows the mouse instead of snapping to its points; the user's setting wins", () => {
+    const { options } = build(two(), { range: { start: 1000, end: 2000 } });
+    expect(options.xAxis[0].axisPointer.snap).toBeUndefined();
+    expect(options.xAxis[1].axisPointer.snap).toBe(false);
+    expect(build(two({ axisPointer: { snap: true } })).options.xAxis[1].axisPointer.snap).toBe(true);
+    expect(build(ts).options.xAxis.axisPointer?.snap).toBeUndefined();
+  });
+  it("the tooltip header takes the time of the first time axis, not a point of another grid", () => {
+    const params = [
+      { axisDim: "x", axisIndex: 1, axisValue: 3 * H, axisValueLabel: "03:00", seriesIndex: 1, seriesName: "Window", value: [3 * H, 1] },
+      { axisDim: "x", axisIndex: 0, axisValue: 2 * H, axisValueLabel: "02:00", seriesIndex: 0, seriesName: "Temp", value: [2 * H, 20] },
+    ];
+    const html = axisTooltip(params, [{}, {}], undefined, undefined, [0, 1]);
+    expect(html).toContain(">02:00</div>");
+    expect(html).not.toContain("03:00");
+    // Only entries of another grid: their time is all there is.
+    expect(axisTooltip([params[0]], [{}, {}], undefined, undefined, [0, 1])).toContain(">03:00</div>");
+  });
   it("the tooltip follows time on x when a grid has a category y axis (rows of states)", () => {
     const chart = two();
     chart.yAxis[1] = { gridIndex: 1, type: "category", data: ["Window"] } as any;

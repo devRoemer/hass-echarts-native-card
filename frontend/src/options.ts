@@ -606,6 +606,10 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
   if (timeAxes.length > 1) {
     // Grids below each other over the same time: the pointer and the tooltip move through all of them together.
     if (user.axisPointer?.link === undefined) fillPath(user, "axisPointer.link", [{ xAxisIndex: timeAxes }]);
+    // The pointer follows the mouse in the other grids too: snapping to their few points (state changes) would move
+    // it, and through the link the whole chart, far from where the mouse is.
+    const xs = asArray(user.xAxis);
+    for (const a of timeAxes.slice(1)) if (isObject(xs[a])) fillPath(xs[a], "axisPointer.snap", false);
   }
   if (timeAxes.length && asArray(user.yAxis).some((y) => isObject(y) && y.type === "category")) {
     // A category y axis (rows of states) would take the axis tooltip over: it follows time on x instead.
@@ -734,8 +738,10 @@ const isEmpty = (raw: unknown) => raw === null || raw === undefined || raw === "
 export function axisTooltip(params: unknown, series: unknown[], header?: unknown, live?: LiveChart, timeAxes: number[] = [0]): string {
   const list = (Array.isArray(params) ? params : [params]).filter(isObject);
   if (!list.length) return "";
-  const time = list[0].axisValue;
-  const title = typeof header === "function" ? header({ value: time }) : (list[0].axisValueLabel ?? time);
+  // The time of the first time axis: an entry of another grid carries its own data point's time.
+  const at = list.find((p) => p.axisDim === "x" && Number(p.axisIndex ?? 0) === timeAxes[0]) ?? list[0];
+  const time = at.axisValue;
+  const title = typeof header === "function" ? header({ value: time }) : (at.axisValueLabel ?? time);
   const reported = new Map(list.map((p) => [p.seriesIndex, p]));
   const row = (marker: string, name: unknown, text: unknown) =>
     `<div style="display:flex;align-items:center;gap:2px;margin-top:4px">${marker}<span>${escapeHtml(name)}:</span>&nbsp;<b>${escapeHtml(text)}</b></div>`;
