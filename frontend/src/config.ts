@@ -287,21 +287,37 @@ export function checkRef(path: string, own: Partial<DataRef>, defaults: Partial<
   }
 }
 
+/** The source a reference ends up with: an attribute is only in the history; without a source, auto. */
+export function resolveSource(source: string | undefined, attribute: string | undefined): Source {
+  if (source === "state" || source === "service") return source;
+  return attribute !== undefined ? "history" : ((source as Source | undefined) ?? "auto");
+}
+
+/**
+ * Recorded states hold until the next one, so a state that was unavailable for a moment (a restart, a dropped
+ * connection) keeps the last value rather than breaking the line: fill last for history (and auto). Statistics and
+ * mapped data (state, service) stay as they are: a map may return null on purpose, to break a line.
+ */
+export function defaultFill(source: Source): Fill {
+  return source === "history" || source === "auto" ? "last" : "null";
+}
+
 export function completeRef(fields: Partial<DataRef>, defaults: Partial<DataRef>): DataRef {
   const merged = { ...defaults, ...fields };
+  const source = resolveSource(merged.source, merged.attribute);
   return {
     ha_entity: merged.ha_entity!,
     entities: merged.entities ?? [merged.ha_entity!],
     combine: merged.combine ?? "sum",
     attribute: merged.attribute,
-    source: merged.source === "state" || merged.source === "service" ? merged.source : merged.attribute !== undefined ? "history" : merged.source ?? "auto",
+    source,
     period: merged.period ?? "hour",
     stat: merged.stat,
     group: merged.group,
     transform: merged.transform,
     offset: merged.offset,
     refresh: merged.refresh,
-    fill: merged.fill ?? "null",
+    fill: merged.fill ?? defaultFill(source),
     reduce: merged.reduce ?? "last",
     service: merged.service,
     service_data: merged.service_data,
