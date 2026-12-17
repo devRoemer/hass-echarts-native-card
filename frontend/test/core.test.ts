@@ -928,3 +928,22 @@ describe("group cost", () => {
     expect(calls.start).toBe(1);
   });
 });
+
+describe("default fill", () => {
+  const fill = (fields: Record<string, unknown>, defaults: Record<string, unknown> = {}) => completeRef({ ha_entity: "sensor.a", ...fields } as any, defaults as any).fill;
+  it("keeps the last value for history and auto, gaps for statistics and mapped data", () => {
+    expect(fill({})).toBe("last");
+    expect(fill({ source: "history" })).toBe("last");
+    expect(fill({ source: "statistics", attribute: "x" })).toBe("last");
+    expect(fill({ source: "statistics" })).toBe("null");
+    expect(fill({ source: "state", map: "EVAL:x" })).toBe("null");
+    expect(fill({ source: "service", service: "a.b", map: "EVAL:x" })).toBe("null");
+  });
+  it("a fill set in the reference or the card's defaults wins; YAML null means gaps", () => {
+    expect(fill({ fill: "null" })).toBe("null");
+    expect(fill({}, { fill: "zero" })).toBe("zero");
+    const cfg = validateConfig({ echarts: { series: [{ data: { ha_entity: "sensor.a", fill: null } }] } });
+    expect(cfg.echarts.series[0].data.fill).toBeNull();
+    expect(validateConfig({ defaults: { fill: null }, echarts: {} }).defaults.fill).toBe("null");
+  });
+});

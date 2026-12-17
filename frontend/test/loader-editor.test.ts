@@ -673,7 +673,7 @@ describe("editor", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].textContent).not.toContain("edit it in YAML");
     const form = rows[0].querySelector("ha-form");
-    expect(form.data).toEqual({ entity: ["sensor.a"], name: "", attribute: "", fill: "null", reduce: "last" });
+    expect(form.data).toEqual({ entity: ["sensor.a"], name: "", attribute: "", fill: "last", reduce: "last" });
     form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { entity: "sensor.a", name: "Humidity" } } }));
     expect(events.at(-1).echarts.series).toEqual([{ type: "gauge", min: 0, max: 100, data: [{ value: { ha_entity: "sensor.a" }, name: "Humidity" }] }]);
     el.setConfig(events.at(-1));
@@ -735,8 +735,13 @@ describe("editor", () => {
     expect(events.at(-1).echarts.series[0].data).toEqual({ ha_entity: "sensor.a", group: { every: "1d", func: "max" } });
     // Automatic keeps period and statistic (its older part comes from statistics); defaults are not written.
     const stats = el.shadowRoot.querySelectorAll(".row ha-form")[1];
+    stats.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...stats.data, source: "auto", offset: "" } } }));
+    expect(events.at(-1).echarts.series[1].data).toEqual({ ha_entity: "sensor.c", period: "day", stat: "max", fill: "last" });
+    // Gaps for automatic (whose default is last) are written; null is the default only for statistics.
     stats.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...stats.data, source: "auto", fill: "null", offset: "" } } }));
-    expect(events.at(-1).echarts.series[1].data).toEqual({ ha_entity: "sensor.c", period: "day", stat: "max" });
+    expect(events.at(-1).echarts.series[1].data).toEqual({ ha_entity: "sensor.c", period: "day", stat: "max", fill: "null" });
+    stats.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...stats.data, fill: "null" } } }));
+    expect(events.at(-1).echarts.series[1].data).toEqual({ ha_entity: "sensor.c", source: "statistics", period: "day", stat: "max", offset: "-1d" });
     // History has no statistics: they go.
     stats.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...stats.data, source: "history" } } }));
     expect(events.at(-1).echarts.series[1].data).toEqual({ ha_entity: "sensor.c", source: "history", fill: "last", offset: "-1d" });

@@ -1147,7 +1147,7 @@ test("the editor lists the series, adds and removes them (production bundle)", a
     color: [30, 144, 255],
     // The collapsed Data section: everything at its default.
     attribute: "",
-    fill: "null",
+    fill: "last",
     source: "auto",
     period: "hour",
     stat: "",
