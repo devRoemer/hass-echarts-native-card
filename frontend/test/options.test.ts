@@ -734,3 +734,42 @@ describe("clicks", () => {
     expect(refAt(findRefs({ title: { text: { ha_entity: "sensor.x" } } }, {}), -1)?.ref.ha_entity).toBe("sensor.x");
   });
 });
+
+describe("labels in the HA number format", () => {
+  it("value labels get the number with the entity's precision, without unit; the user's formatter wins", () => {
+    const { options } = build({ series: [{ type: "bar", label: { show: true }, data: { ha_entity: "sensor.t" } }, { type: "line", data: { ha_entity: "sensor.h" } }] });
+    const f = options.series[0].label.formatter;
+    expect(f({ value: [0, 21.4666667] })).toBe("21,5");
+    expect(f({ value: [0, null] })).toBe("");
+    expect(f({ value: 1234.5 })).toBe("1.234,5");
+    // No label set up: nothing filled.
+    expect(options.series[1].label).toBeUndefined();
+    const own = build({ series: [{ type: "bar", label: { show: true, formatter: "{c} kWh" }, data: { ha_entity: "sensor.t" } }] }).options;
+    expect(own.series[0].label.formatter).toBe("{c} kWh");
+  });
+  it("bars of item values take the precision of their own entity; pies keep ECharts' labels", () => {
+    const { options } = build({ xAxis: { type: "category" }, series: [{ type: "bar", label: { show: true }, data: [{ ha_entity: "sensor.t" }, { ha_entity: "sensor.h" }] }] });
+    expect(options.series[0].label.formatter({ value: 21.46, dataIndex: 0 })).toBe("21,5");
+    expect(options.series[0].label.formatter({ value: 55.25, dataIndex: 1 })).toBe("55,3");
+    expect(build({ series: [{ type: "pie", label: { show: true }, data: [{ ha_entity: "sensor.t" }] }] }).options.series[0].label.formatter).toBeUndefined();
+  });
+  it("markLine and markPoint labels: numbers in the HA format, a vertical line on the time axis its time", () => {
+    const { options } = build(
+      { series: [{ data: { ha_entity: "sensor.t" }, markLine: { data: [{ type: "average" }, { xAxis: 0 }] }, markPoint: { data: [{ type: "max" }] } }] },
+      { timeZone: "UTC", range: { start: 0, end: D } },
+    );
+    const ml = options.series[0].markLine.label.formatter;
+    expect(ml({ value: 20.3333, data: { type: "average" } })).toBe("20,3");
+    expect(ml({ value: 13 * H, data: { xAxis: 13 * H } })).toBe("13:00");
+    expect(options.series[0].markPoint.label.formatter({ value: 22.05 })).toBe("22,1");
+    const own = build({ series: [{ data: { ha_entity: "sensor.t" }, markLine: { label: { formatter: "Setpoint" }, data: [{ yAxis: 21 }] } }] }).options;
+    expect(own.series[0].markLine.label.formatter).toBe("Setpoint");
+  });
+  it("a gauge shows its value with the unit", () => {
+    const { options } = build({ series: [{ type: "gauge", data: [{ value: { ha_entity: "sensor.h" } }] }] });
+    expect(options.series[0].detail.formatter(55.25)).toBe("55,3 %");
+    const mixed = build({ series: [{ type: "gauge", data: [{ value: { ha_entity: "sensor.h" } }, { value: { ha_entity: "sensor.t" } }] }] }).options;
+    expect(mixed.series[0].detail.formatter(55.25)).toBe("55,3");
+    expect(build({ series: [{ type: "gauge", detail: { formatter: "{value}" }, data: [{ value: { ha_entity: "sensor.h" } }] }] }).options.series[0].detail.formatter).toBe("{value}");
+  });
+});

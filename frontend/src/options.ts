@@ -366,6 +366,46 @@ function valueText(hass: HomeAssistant, r: FoundRef | undefined, value: unknown,
   return r ? formatValue(hass, value, r.ref.entities[0], r.ref.attribute, axis) : formatNumber(hass, value, undefined, axis);
 }
 
+/**
+ * Labels ECharts would print as raw numbers (21.4666667, 1795305600000), in the HA format instead: value labels of
+ * bars, lines and points (label.show) and the labels of markLines and markPoints get the number with the entity's
+ * precision, without the unit (the axis and the tooltip have it); a vertical markLine on the time axis gets its time
+ * like the axis labels. A gauge's value gets its unit, as a gauge has no axis to name it.
+ */
+function fillLabels(ctx: BuildContext, series: unknown[], bySeries: Map<number, FoundRef>, locale: string): void {
+  const { hass } = ctx;
+  const number = (r: FoundRef | undefined, v: unknown): string =>
+    typeof v === "number" ? formatNumber(hass, v, r ? precisionOf(hass, r.ref.entities[0]) : undefined) : v === null || v === undefined ? "" : String(v);
+  const length = ctx.range ? ctx.range.end - ctx.range.start : 86_400_000;
+  const time = (v: number) => formatAxisTime(locale, ctx.timeZone, v, length, uses12Hour(hass));
+  series.forEach((s, i) => {
+    if (!isObject(s)) return;
+    const r = bySeries.get(i);
+    const items = ctx.refs.filter((x) => x.kind === "scalar" && x.seriesIndex === i);
+    // Heatmap cells have their own labels; points of x and y are [x, y, t].
+    if ((!r && !items.length) || r?.ref.pivot || r?.xRef) return;
+    const refAt = (dataIndex: unknown) => r ?? items.find((x) => x.itemIndex === dataIndex) ?? items[0];
+    const type = seriesType(s);
+    if (type === "gauge") {
+      const units = new Set(items.map((x) => unitOf(hass.states[x.ref.entities[0]], x.ref.attribute)));
+      const shared = units.size === 1 ? items[0] : undefined;
+      fillPath(s, "detail.formatter", (v: unknown) => valueText(hass, shared, v));
+      return;
+    }
+    if (!POINT_TYPES.includes(type)) return;
+    if (isObject(s.label)) {
+      fillPath(s, "label.formatter", (p: { value?: unknown; dataIndex?: number }) => number(refAt(p?.dataIndex), Array.isArray(p?.value) ? p.value[1] : p?.value));
+    }
+    if (r && isObject(s.markLine)) {
+      fillPath(s, "markLine.label.formatter", (p: { value?: unknown; data?: Record<string, unknown> }) => {
+        const vertical = isObject(p?.data) && p.data.xAxis !== undefined && p.data.yAxis === undefined;
+        return vertical && typeof p.value === "number" && ctx.range ? time(p.value) : number(r, p?.value);
+      });
+    }
+    if (r && isObject(s.markPoint)) fillPath(s, "markPoint.label.formatter", (p: { value?: unknown }) => number(r, p?.value));
+  });
+}
+
 /** What each value of a shaped point is, in the order of its data: candlestick [open, close, low, high], boxplot. */
 const SHAPE_LABELS: Record<string, TextKey[]> = {
   candlestick: ["tooltip.first", "tooltip.last", "tooltip.min", "tooltip.max"],
@@ -450,6 +490,8 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
       return labels && Array.isArray(value) && value.length === labels.length ? shapeText(hass, ref, value, labels) : valueText(hass, ref, value);
     });
   });
+
+  fillLabels(ctx, series, bySeries, locale);
 
   // MarkLine labels ("Now", "Setpoint") in the text color: ECharts' own is dark text with a white outline, which
   // blurs on a dark card (it only adds the outline when no color is set).
