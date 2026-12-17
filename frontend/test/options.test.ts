@@ -734,3 +734,76 @@ describe("clicks", () => {
     expect(refAt(findRefs({ title: { text: { ha_entity: "sensor.x" } } }, {}), -1)?.ref.ha_entity).toBe("sensor.x");
   });
 });
+
+describe("charts of several grids", () => {
+  const two = (lower: Record<string, any> = {}, extra: Record<string, any> = {}) => ({
+    grid: [{ top: 40, height: 100 }, { top: 160, height: 40 }],
+    xAxis: [{ gridIndex: 0 }, { gridIndex: 1, ...lower }],
+    yAxis: [{ gridIndex: 0 }, { gridIndex: 1 }],
+    series: [{ data: { ha_entity: "sensor.t" } }, { xAxisIndex: 1, yAxisIndex: 1, data: { ha_entity: "sensor.h" } }],
+    ...extra,
+  });
+  it("every x axis with time series gets the span, labels and tooltip time", () => {
+    const { options } = build(two(), { range: { start: 1000, end: 2000 } });
+    for (const x of options.xAxis) {
+      expect(x).toMatchObject({ type: "time", min: 1000, max: 2000, containShape: false, axisLabel: { hideOverlap: true } });
+      expect(typeof x.axisLabel.formatter).toBe("function");
+      expect(typeof x.axisPointer.label.formatter).toBe("function");
+    }
+    // Units on the value axis of each grid.
+    expect(options.yAxis[1].axisLabel.formatter(55)).toBe("55 %");
+  });
+  it("user values of a further axis win; an axis without time series stays as it is", () => {
+    const { options } = build(two({ min: "dataMin", axisLabel: { formatter: "{HH}:{mm}" } }), { range: { start: 1000, end: 2000 } });
+    expect(options.xAxis[1]).toMatchObject({ type: "time", min: "dataMin", axisLabel: { formatter: "{HH}:{mm}" } });
+    expect(options.xAxis[1].max).toBeUndefined();
+    const cat = build(two({ type: "category" }), { range: { start: 1000, end: 2000 } }).options;
+    expect(cat.xAxis[1].min).toBeUndefined();
+    const unused = build({ xAxis: [{}, { gridIndex: 1 }], series: [{ data: { ha_entity: "sensor.t" } }] }, { range: { start: 1000, end: 2000 } }).options;
+    expect(unused.xAxis[1]).toEqual({ gridIndex: 1 });
+  });
+  it("labels the buckets of each axis on its own", () => {
+    const day = Date.UTC(2026, 10, 22);
+    const chart = two();
+    chart.series[0].data = { ha_entity: "sensor.t", group: { every: "1d", func: "max" } } as any;
+    const { options } = build(chart, { timeZone: "UTC", range: { start: day, end: day + 2 * D } });
+    expect(options.xAxis[0].axisLabel.customValues).toEqual([day + D / 2, day + 1.5 * D]);
+    // Raw points below: times, not the days of the grid above.
+    expect(options.xAxis[1].axisLabel.customValues).not.toEqual([day + D / 2, day + 1.5 * D]);
+    expect(options.xAxis[1].splitLine?.show).not.toBe(false);
+  });
+  it("links the axis pointers and zooms all grids together; the user's settings win", () => {
+    const { options } = build(two({}, { dataZoom: [{ type: "inside" }, { type: "inside", xAxisIndex: 0 }] }), { zoom: true, range: { start: 1000, end: 2000 } });
+    expect(options.axisPointer).toEqual({ link: [{ xAxisIndex: [0, 1] }] });
+    expect(options.dataZoom[0]).toMatchObject({ xAxisIndex: [0, 1], startValue: 1000, endValue: 2000 });
+    expect(options.dataZoom[1].xAxisIndex).toBe(0);
+    expect(build(two({}, { axisPointer: { link: [] } })).options.axisPointer).toEqual({ link: [] });
+    expect(build(ts).options.axisPointer).toBeUndefined();
+  });
+  it("the tooltip follows time on x when a grid has a category y axis (rows of states)", () => {
+    const chart = two();
+    chart.yAxis[1] = { gridIndex: 1, type: "category", data: ["Window"] } as any;
+    expect(build(chart).options.tooltip.axisPointer).toEqual({ axis: "x" });
+    expect(build({ ...chart, tooltip: { axisPointer: { axis: "y" } } }).options.tooltip.axisPointer).toEqual({ axis: "y" });
+    expect(build(two()).options.tooltip.axisPointer).toBeUndefined();
+  });
+  it("a data update moves every time axis", () => {
+    const { options } = build(two(), { range: { start: 1000, end: 2000 } });
+    const update = dataUpdate(options);
+    expect(update.xAxis).toHaveLength(2);
+    expect(update.xAxis[1]).toMatchObject({ min: 1000, max: 2000, axisLabel: { formatter: options.xAxis[1].axisLabel.formatter } });
+    const cat = dataUpdate(build(two({ type: "category" }), { range: { start: 1000, end: 2000 } }).options);
+    expect(cat.xAxis).toHaveLength(1);
+  });
+  it("the tooltip lists the nearest values of series on every time axis", () => {
+    const series = [
+      { name: "A", type: "line", data: [[0, 1], [2 * H, 2]] },
+      { name: "B", type: "line", xAxisIndex: 1, data: [[0, 5], [2 * H, 6]] },
+      { name: "C", type: "line", xAxisIndex: 2, data: [[0, 7], [2 * H, 8]] },
+    ];
+    const live = { series: () => series, color: () => undefined, shown: () => true };
+    const html = axisTooltip([{ axisValue: 2 * H, seriesIndex: 0, seriesName: "A", value: [2 * H, 2] }], series, undefined, live, [0, 1]);
+    expect(html).toContain("<span>B:</span>&nbsp;<b>6</b>");
+    expect(html).not.toContain("C:");
+  });
+});
