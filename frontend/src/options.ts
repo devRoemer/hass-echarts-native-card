@@ -474,6 +474,8 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
     });
   }
 
+  // The x axes showing time series (more than one with a chart of several grids).
+  let timeAxes: number[] = [];
   if (cartesian) {
     if (user.xAxis === undefined) user.xAxis = {};
     if (user.yAxis === undefined) user.yAxis = {};
@@ -498,7 +500,7 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
         fillPath(x, "axisLabel.formatter", (v: number) => valueText(hass, xRef, v, true));
       }
     }
-    if (x?.type === "time" && hasTimeSeries) fillTimeAxis(ctx, x, locale);
+    timeAxes = fillTimeAxes(ctx, user, list, locale);
     fillValueAxes(user, ctx.refs, hass);
   }
 
@@ -554,13 +556,23 @@ export function buildOptions(ctx: BuildContext): Record<string, any> {
     const header = x?.axisPointer?.label?.formatter;
     fillPath(user, "tooltip.padding", 0);
     const live = ctx.live;
-    user.tooltip.formatter = (params: unknown) => axisTooltip(params, live?.series() ?? series, header, live);
+    user.tooltip.formatter = (params: unknown) => axisTooltip(params, live?.series() ?? series, header, live, timeAxes);
+  }
+  if (timeAxes.length > 1) {
+    // Grids below each other over the same time: the pointer and the tooltip move through all of them together.
+    if (user.axisPointer?.link === undefined) fillPath(user, "axisPointer.link", [{ xAxisIndex: timeAxes }]);
+  }
+  if (timeAxes.length && asArray(user.yAxis).some((y) => isObject(y) && y.type === "category")) {
+    // A category y axis (rows of states) would take the axis tooltip over: it follows time on x instead.
+    if (isObject(user.tooltip)) fillPath(user.tooltip, "axisPointer.axis", "x");
   }
 
   if (toolbox) {
     // The window is the card's: it moves with rolling spans and loads data while zooming (see BuildContext.extent).
     for (const z of asArray(user.dataZoom).filter(isObject)) {
-      if (z.yAxisIndex !== undefined || (z.xAxisIndex ?? 0) !== 0 || !ctx.range) continue;
+      // Several grids over time zoom together.
+      if (z.yAxisIndex === undefined && z.xAxisIndex === undefined && timeAxes.length > 1) z.xAxisIndex = timeAxes;
+      if (z.yAxisIndex !== undefined || !asArray(z.xAxisIndex ?? 0).includes(0) || !ctx.range) continue;
       delete z.start;
       delete z.end;
       z.startValue = ctx.range.start;
@@ -674,7 +686,7 @@ const isEmpty = (raw: unknown) => raw === null || raw === undefined || raw === "
  * history with its own timestamps per entity rarely has; with the live chart, [t, y] series show their nearest
  * value too, like Apex. Series without a value there are left out.
  */
-export function axisTooltip(params: unknown, series: unknown[], header?: unknown, live?: LiveChart): string {
+export function axisTooltip(params: unknown, series: unknown[], header?: unknown, live?: LiveChart, timeAxes: number[] = [0]): string {
   const list = (Array.isArray(params) ? params : [params]).filter(isObject);
   if (!list.length) return "";
   const time = list[0].axisValue;
@@ -692,7 +704,7 @@ export function axisTooltip(params: unknown, series: unknown[], header?: unknown
     if (p) {
       const v = p.value;
       raw = Array.isArray(v) ? (v.length > 2 ? v.slice(1) : v[1]) : v;
-    } else if (live && isObject(s) && POINT_TYPES.includes(seriesType(s)) && (s.xAxisIndex ?? 0) === 0 && s.tooltip?.show !== false && live.shown(s.name)) {
+    } else if (live && isObject(s) && POINT_TYPES.includes(seriesType(s)) && timeAxes.includes(Number(s.xAxisIndex ?? 0)) && s.tooltip?.show !== false && live.shown(s.name)) {
       raw = nearestValue(s.data, Number(time), s.step);
       const color = live.color(i);
       if (typeof color === "string") marker = `<span style="display:inline-block;margin-right:4px;border-radius:10px;width:10px;height:10px;background-color:${escapeHtml(color)};"></span>`;
@@ -714,6 +726,32 @@ export function axisTooltip(params: unknown, series: unknown[], header?: unknown
     `<div style="padding:5px 10px;font-size:12px;background:color-mix(in srgb, var(--primary-text-color) 8%, transparent);border-bottom:1px solid var(--divider-color)">${escapeHtml(title)}</div>` +
     `<div style="padding:2px 10px 7px;font-size:12px">${rows.join("")}</div>`
   );
+}
+
+/**
+ * Every x axis with time series gets the span, labels and tooltip time of the card: the first one as soon as the chart
+ * has time series, every further one (a chart of several grids) when series with time series are drawn on it. Each
+ * axis labels its own buckets (days on one grid, hours on another). Returns the indices of the time axes.
+ */
+function fillTimeAxes(ctx: BuildContext, user: Record<string, any>, list: Record<string, any>[], locale: string): number[] {
+  if (!ctx.refs.some(isTimeSeries)) return [];
+  const series = asArray(user.series);
+  const axisOf = (r: FoundRef) => Number((series[r.seriesIndex!] as Record<string, any> | undefined)?.xAxisIndex ?? 0);
+  const out: number[] = [];
+  asArray(user.xAxis).forEach((x, a) => {
+    if (!isObject(x)) return;
+    const own = ctx.refs.filter((r) => isTimeSeries(r) && axisOf(r) === a);
+    if (a > 0) {
+      if (!own.length && !list.some((s) => Number(s.xAxisIndex ?? 0) === a && x.type === "time")) return;
+      fillPath(x, "type", "time");
+    }
+    if (x.type !== "time") return;
+    // The buckets of the series on this axis; the first axis falls back to all (series on axes the user set up).
+    const refs = own.length ? ctx.refs.filter((r) => !isTimeSeries(r) || axisOf(r) === a) : ctx.refs;
+    fillTimeAxis({ ...ctx, refs }, x, locale);
+    out.push(a);
+  });
+  return out;
 }
 
 /** Ticks closer to an end of the time axis than this share of the span get no label. */
@@ -852,27 +890,11 @@ function fillValueAxes(user: Record<string, any>, allRefs: FoundRef[], hass: Hom
 export function dataUpdate(options: Record<string, any>): Record<string, any> {
   const series = (Array.isArray(options.series) ? options.series : [options.series]).map((s: any) => (s && typeof s === "object" ? { data: s.data } : {}));
   const update: Record<string, any> = { series };
-  const x = Array.isArray(options.xAxis) ? options.xAxis[0] : options.xAxis;
-  if (x && typeof x === "object") {
-    const patch: Record<string, any> = { min: x.min, max: x.max };
-    // The label formatter knows the span's ends (no text at the edges): it moves along with them.
-    // So do the ticks of whole days, which come and go as zooming crosses 2 days.
-    // The card's labels and ticks change with the window (bucket labels, ticks in the HA zone, none): they are
-    // always sent, null clears what the chart had (a merge would keep it).
-    if (typeof x.axisLabel?.formatter === "function") {
-      patch.axisLabel = {
-        formatter: x.axisLabel.formatter,
-        customValues: x.axisLabel.customValues ?? null,
-        showMinLabel: x.axisLabel.showMinLabel ?? null,
-        showMaxLabel: x.axisLabel.showMaxLabel ?? null,
-      };
-      patch.axisTick = { customValues: x.axisTick?.customValues ?? null };
-      patch.minInterval = x.minInterval ?? 0;
-    } else {
-      if (x.axisLabel?.customValues) patch.axisLabel = { customValues: x.axisLabel.customValues };
-      if (x.axisTick?.customValues) patch.axisTick = { customValues: x.axisTick.customValues };
-    }
-    update.xAxis = [patch];
+  const axes: unknown[] = Array.isArray(options.xAxis) ? options.xAxis : options.xAxis === undefined ? [] : [options.xAxis];
+  // The first axis as before, and every further time axis (charts of several grids).
+  if (axes.length && axes[0] && typeof axes[0] === "object") {
+    update.xAxis = axes.map((x, i) => (x && typeof x === "object" && (i === 0 || (x as any).type === "time") ? axisPatch(x as Record<string, any>) : {}));
+    while (update.xAxis.length > 1 && !Object.keys(update.xAxis[update.xAxis.length - 1]).length) update.xAxis.pop();
   }
   if (options.dataZoom !== undefined) {
     // Only the windows the card keeps (see buildOptions); a zoom of the user's own stays where it is.
@@ -881,4 +903,27 @@ export function dataUpdate(options: Record<string, any>): Record<string, any> {
     );
   }
   return update;
+}
+
+/** What a data update sends of one time axis: its range, and its labels and ticks as the card fills them. */
+function axisPatch(x: Record<string, any>): Record<string, any> {
+  const patch: Record<string, any> = { min: x.min, max: x.max };
+  // The label formatter knows the span's ends (no text at the edges): it moves along with them.
+  // So do the ticks of whole days, which come and go as zooming crosses 2 days.
+  // The card's labels and ticks change with the window (bucket labels, ticks in the HA zone, none): they are
+  // always sent, null clears what the chart had (a merge would keep it).
+  if (typeof x.axisLabel?.formatter === "function") {
+    patch.axisLabel = {
+      formatter: x.axisLabel.formatter,
+      customValues: x.axisLabel.customValues ?? null,
+      showMinLabel: x.axisLabel.showMinLabel ?? null,
+      showMaxLabel: x.axisLabel.showMaxLabel ?? null,
+    };
+    patch.axisTick = { customValues: x.axisTick?.customValues ?? null };
+    patch.minInterval = x.minInterval ?? 0;
+  } else {
+    if (x.axisLabel?.customValues) patch.axisLabel = { customValues: x.axisLabel.customValues };
+    if (x.axisTick?.customValues) patch.axisTick = { customValues: x.axisTick.customValues };
+  }
+  return patch;
 }
