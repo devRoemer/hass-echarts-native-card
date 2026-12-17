@@ -1,5 +1,6 @@
 // Shared in-memory store: identical history requests from several cards share one subscription, identical
-// statistics requests one call, and statistics requests for the same range made together one call for all entities.
+// statistics requests one call, statistics requests for the same range made together one call for all entities, and
+// identical service calls (source: service) one call.
 
 import type { Period, Stat } from "./config";
 import { HistoryFeed, type HistoryFeedKey } from "./sources/history";
@@ -102,8 +103,39 @@ export function fetchStatisticsShared(hass: HomeAssistant, entityId: string, sta
   return result;
 }
 
+/**
+ * Same service call (service, data, target) from several series or cards within this time → one call. Shorter than
+ * the shortest refresh (1 minute), so each refresh still calls the service again.
+ */
+const SERVICE_REUSE = 10_000;
+const services = new Map<string, { at: number; result: Promise<unknown> }>();
+
+/**
+ * Calls a service with return_response; identical calls made within SERVICE_REUSE share one WebSocket call (series
+ * that each map a part of the same calendar or forecast). Each caller gets its own copy of the response, so a map
+ * that changes it in place does not change what the others see.
+ */
+export async function callServiceShared(hass: HomeAssistant, domain: string, service: string, serviceData: Record<string, unknown>, entityIds: string[]): Promise<unknown> {
+  const now = Date.now();
+  for (const [k, v] of services) if (now - v.at > SERVICE_REUSE) services.delete(k);
+  const key = JSON.stringify([domain, service, serviceData, entityIds]);
+  let hit = services.get(key);
+  if (!hit) {
+    const result = hass
+      .callWS<{ response?: unknown }>({ type: "call_service", domain, service, service_data: serviceData, target: { entity_id: entityIds }, return_response: true })
+      .then((r) => r?.response);
+    hit = { at: now, result };
+    services.set(key, hit);
+    // A failed call is not reused.
+    result.catch(() => services.delete(key));
+  }
+  const response = await hit.result;
+  return response === undefined ? undefined : structuredClone(response);
+}
+
 /** For tests. */
 export const _clearStatistics = () => {
   statistics.clear();
   batches.clear();
+  services.clear();
 };

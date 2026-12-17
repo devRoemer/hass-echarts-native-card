@@ -3,7 +3,7 @@
 
 import type { DataRef } from "./config";
 import { combineSamples } from "./pipeline/combine";
-import { acquireHistory, fetchStatisticsShared, type FeedHandle } from "./store";
+import { acquireHistory, callServiceShared, fetchStatisticsShared, type FeedHandle } from "./store";
 import { defaultStat, hasStatistics, refreshInterval } from "./sources/statistics";
 import { parseDuration, type Range } from "./time";
 import { HistoryFeed } from "./sources/history";
@@ -305,15 +305,7 @@ export class MappedSource implements DataSource {
     const [domain, service] = this.ref.service!.split(".");
     let response: unknown;
     try {
-      const result = await this.hass().callWS<{ response?: unknown }>({
-        type: "call_service",
-        domain,
-        service,
-        service_data: this.serviceData(this.hass()),
-        target: { entity_id: this.ref.entities },
-        return_response: true,
-      });
-      response = result?.response;
+      response = await callServiceShared(this.hass(), domain, service, this.serviceData(this.hass()), this.ref.entities);
     } catch (e: any) {
       if (this.stopped) return;
       this.error = `${this.ref.service}: ${e?.message ?? String(e)}`;

@@ -628,6 +628,58 @@ describe("MappedSource and CombinedSource", () => {
     src.stop();
   });
 
+  it("identical service calls of several series share one call; each map gets its own copy", async () => {
+    const hass = fakeHass({ "calendar.waste": {} }, { response: { "calendar.waste": { events: [{ start: "2026-11-29T00:00:00Z", summary: "Paper" }] } } } as any);
+    const r = ref({ ha_entity: "calendar.waste", source: "service", service: "calendar.get_events", service_data: { duration: { days: 28 } }, map: "EVAL:x" });
+    const maps: unknown[] = [];
+    const sources = [0, 1, 2].map(() =>
+      createSource(() => hass, r, { start: NOW, end: NOW + D }, true, () => undefined, (res: any) => {
+        maps.push(res);
+        const events = res["calendar.waste"].events;
+        events.push({ start: "2026-11-30T00:00:00Z", summary: "changed" });
+        return events.map((e: any) => [e.start, 1]);
+      }),
+    );
+    sources.forEach((src) => src.start());
+    await flush();
+    expect(hass.ws).toHaveLength(1);
+    // Every map saw the response as the service sent it, not what another map changed in it.
+    expect(sources.map((src) => src.samples.length)).toEqual([2, 2, 2]);
+    expect(new Set(maps).size).toBe(3);
+    // Other data, another call; after the reuse time, the same call again.
+    const other = createSource(() => hass, { ...r, service_data: { duration: { days: 1 } } }, { start: NOW, end: NOW + D }, true, () => undefined, () => []);
+    other.start();
+    await flush();
+    expect(hass.ws).toHaveLength(2);
+    vi.advanceTimersByTime(60_000);
+    const later = createSource(() => hass, r, { start: NOW, end: NOW + D }, false, () => undefined, () => []);
+    later.start();
+    await flush();
+    expect(hass.ws).toHaveLength(3);
+    [...sources, other, later].forEach((src) => src.stop());
+  });
+
+  it("a failed service call is not reused", async () => {
+    const hass = fakeHass({ "weather.home": {} });
+    let fail = true;
+    hass.callWS = async (msg: any) => {
+      hass.ws.push(msg);
+      if (fail) throw new Error("busy");
+      return { response: {} } as any;
+    };
+    const r = ref({ ha_entity: "weather.home", source: "service", service: "weather.get_forecasts", map: "EVAL:x", refresh: "manual" });
+    const first = createSource(() => hass, r, { start: NOW, end: NOW + D }, true, () => undefined, () => []);
+    first.start();
+    await flush();
+    expect(first.error).toBe("weather.get_forecasts: busy");
+    fail = false;
+    const second = createSource(() => hass, r, { start: NOW, end: NOW + D }, true, () => undefined, () => []);
+    second.start();
+    await flush();
+    expect(hass.ws).toHaveLength(2);
+    expect(second.error).toBeUndefined();
+  });
+
   it("source service sends computed service_data", async () => {
     const hass = fakeHass({ "weather.home": {} }, { response: { "weather.home": { forecast: [] } } } as any);
     const r = ref({ ha_entity: "weather.home", source: "service", service: "weather.get_forecasts", map: "EVAL:x" });
