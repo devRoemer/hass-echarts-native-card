@@ -14,6 +14,7 @@ echarts:
     - show: false
       min: 0
       max: 360
+  # All three series ask for the same forecast: the card calls weather.get_forecasts once for them.
   series:
     - type: line
       name: Wind
