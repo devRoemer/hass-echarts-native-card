@@ -1,4 +1,4 @@
-# One bar per calendar month over the last 13 months, the current month included.
+# One bar per calendar month over the last 13 months, the current month included, with its value on top.
 type: custom:hass-echarts-native-card
 span:
   start: month
@@ -9,6 +9,10 @@ echarts:
     - name: Monthly COP
       type: bar
       barWidth: 70%
+      # The card prints the value in the HA number format (no formatter needed).
+      label:
+        show: true
+        position: top
       data:
         ha_entity: sensor.cop_this_month
         source: statistics
