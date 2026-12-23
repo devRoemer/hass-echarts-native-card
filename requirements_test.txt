@@ -1,3 +1,6 @@
 pytest-homeassistant-custom-component
 # The integration depends on HA's frontend component, which needs the frontend package (not pulled in above).
 home-assistant-frontend
+# habluetooth 10 dropped util.recover_adapter, which the mock_bluetooth_adapters fixture of
+# pytest-homeassistant-custom-component still patches in every test. Lift once the plugin catches up.
+habluetooth<10
