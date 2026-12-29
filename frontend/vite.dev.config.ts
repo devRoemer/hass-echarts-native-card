@@ -37,6 +37,6 @@ export default defineConfig({
   plugins: [integrationPaths()],
   server: { port: 5178, strictPort: true, fs: { allow: [".."] } },
   build: { target: "es2022" },
-  esbuild: { target: "es2022" },
-  optimizeDeps: { esbuildOptions: { target: "es2022" } },
+  oxc: { target: "es2022" },
+  optimizeDeps: { rolldownOptions: { transform: { target: "es2022" } } },
 });
