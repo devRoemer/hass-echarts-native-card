@@ -1,0 +1,62 @@
+# The heat of each day split into what came from electricity and what the heat pump took from the environment
+# (heat minus electricity, combine: diff), as stacked bars with the total on top.
+type: custom:hass-echarts-native-card
+span:
+  start: day
+  offset: -10d
+  duration: 10d
+echarts:
+  title:
+    text: Heat from electricity and environment
+  yAxis:
+    show: false
+  series:
+    - name: Electricity
+      type: bar
+      stack: heat
+      barWidth: 60%
+      label:
+        show: true
+        position: inside
+        color: "#3e2723"
+      itemStyle:
+        color: { type: linear, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#ffb300" }, { offset: 1, color: "#ffb300a6" }] }
+      data:
+        ha_entity: sensor.heat_pump_electricity
+        source: statistics
+        period: day
+        stat: change
+    - name: Environment
+      type: bar
+      stack: heat
+      itemStyle:
+        borderRadius: [4, 4, 0, 0]
+        color: { type: linear, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#43a047" }, { offset: 1, color: "#43a047a6" }] }
+      data:
+        ha_entity:
+          - sensor.heat_pump_heat
+          - sensor.heat_pump_electricity
+        combine: diff
+        source: statistics
+        period: day
+        stat: change
+    # The total as labels only: a line without line, on top of the stack.
+    - name: Heat
+      type: line
+      showSymbol: true
+      symbolSize: 1
+      lineStyle:
+        opacity: 0
+      itemStyle:
+        color: "#bdbdbd"
+      label:
+        show: true
+        position: top
+        fontWeight: bold
+        color: var(--primary-text-color)
+        textBorderWidth: 0
+      data:
+        ha_entity: sensor.heat_pump_heat
+        source: statistics
+        period: day
+        stat: change

@@ -2,7 +2,22 @@
 type: custom:hass-echarts-native-card
 span: 24h
 echarts:
+  title:
+    text: Room temperatures
   radar:
+    center: [50%, 52%]
+    radius: 62%
+    # Faint grid lines, no shaded rings.
+    splitArea:
+      show: false
+    splitLine:
+      lineStyle:
+        color: "rgba(128, 128, 128, 0.25)"
+    axisLine:
+      lineStyle:
+        color: "rgba(128, 128, 128, 0.25)"
+    axisName:
+      color: var(--secondary-text-color)
     indicator:
       - name: Kitchen
         min: 15
@@ -21,8 +36,13 @@ echarts:
         max: 25
   series:
     - type: radar
+      symbolSize: 5
       data:
         - name: Now
+          itemStyle:
+            color: "#ffa726"
+          lineStyle:
+            width: 2
           value:
             - ha_entity: sensor.temperature_kitchen
             - ha_entity: sensor.temperature_bedroom
@@ -30,7 +50,10 @@ echarts:
             - ha_entity: sensor.temperature_office
             - ha_entity: sensor.temperature_kids_room
         - name: Average 24h
-          areaStyle: {}
+          itemStyle:
+            color: "#1e88e5"
+          areaStyle:
+            color: { type: radial, x: 0.5, y: 0.5, r: 0.5, colorStops: [{ offset: 0, color: "#1e88e51a" }, { offset: 1, color: "#1e88e580" }] }
           value:
             - ha_entity: sensor.temperature_kitchen
               reduce: avg

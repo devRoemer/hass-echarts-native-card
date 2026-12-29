@@ -3,11 +3,14 @@ type: custom:hass-echarts-native-card
 span:
   start: day
 echarts:
+  title:
+    text: Energy per hour
   series:
     - name: Today
       type: bar
       itemStyle:
-        color: var(--primary-color)
+        borderRadius: [3, 3, 0, 0]
+        color: { type: linear, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#1e88e5" }, { offset: 1, color: "#1e88e540" }] }
       data:
         ha_entity: sensor.grid_energy
         source: statistics
@@ -16,7 +19,8 @@ echarts:
     - name: Yesterday
       type: bar
       itemStyle:
-        color: "#9e9e9e"
+        borderRadius: [3, 3, 0, 0]
+        color: { type: linear, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#9e9e9e" }, { offset: 1, color: "#9e9e9e40" }] }
       data:
         ha_entity: sensor.grid_energy
         source: statistics

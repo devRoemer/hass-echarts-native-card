@@ -64,6 +64,9 @@ interface Section {
 }
 
 /** A small card to start editing from: the README's second step. */
+// A heading between the cards of a section, like Home Assistant's heading card.
+const HEADING_TYPE = "heading";
+
 const STARTER: CardConfig = {
   type: CARD_TYPE,
   echarts: {
@@ -76,52 +79,42 @@ const STARTER: CardConfig = {
 };
 
 function defaultDashboard(): Section[] {
-  // Every example exactly once; together they show every type of the editor's "Draw as" (and heatmap and range band).
+  // Every example exactly once, in the groups and the order of the gallery (examples/README.md); a section holds one
+  // or two groups, so that the three columns come out about the same height.
   const cards = (...names: string[]) => names.map((name) => example(name));
+  const heading = (text: string): CardConfig => ({ type: HEADING_TYPE, heading: text });
   return [
     {
-      title: "Climate",
+      title: "Over time",
       cards: [
-        structuredClone(STARTER), // line
+        structuredClone(STARTER),
         ...cards(
-          "temperature-with-setpoint", // area
-          "heat-pump-flow-return",
+          "temperature-with-setpoint",
+          "min-max-band",
           "temperature-humidity-zoom",
-          "room-temperatures-radar", // radar
-          "humidity-gauge", // gauge
-          "temperature-per-day-boxplot", // box plot
-          "temperature-candlesticks", // candlesticks
-          "min-max-band", // range band
+          "temperature-with-window-grids",
+          "electricity-price-steps",
+          "mini-graph",
+          "weather-forecast",
+          "wind-forecast-arrows",
         ),
       ],
     },
     {
-      title: "Energy",
-      cards: cards(
-        "mini-graph", // smooth line
-        "energy-per-hour", // bars
-        "pv-strings-stacked", // stacked bars
-        "pv-strings-combined",
-        "electricity-price-steps", // steps
-        "electricity-prices",
-        "donut-current-values", // donut
-        "pv-share-pie", // pie
-        "power-flow-sankey", // sankey
-        "device-power-treemap", // treemap
-        "device-power-nested-pie", // nested pies
-      ),
+      title: "Per hour, day or month",
+      cards: [
+        ...cards("energy-per-hour", "pv-strings-stacked", "electricity-prices", "cop-and-temperature-per-month", "heat-from-electricity-and-environment"),
+        heading("At a glance"),
+        ...cards("humidity-gauge", "room-temperatures-radar", "waste-collection"),
+      ],
     },
     {
-      title: "Insights",
-      cards: cards(
-        "power-heatmap", // heatmap
-        "cop-over-outdoor-temperature", // points
-        "weather-forecast",
-        "wind-forecast-arrows", // custom renderItem
-        "month-of-statistics",
-        "monthly-columns",
-        "cpu-load-funnel", // funnel
-      ),
+      title: "Shares and flows",
+      cards: [
+        ...cards("donut-current-values", "device-power-nested-pie", "device-power-treemap", "power-flow-sankey", "device-power-funnel"),
+        heading("Patterns and spread"),
+        ...cards("power-heatmap", "cop-over-outdoor-temperature", "temperature-per-day-boxplot", "temperature-candlesticks"),
+      ],
     },
   ];
 }
@@ -463,8 +456,10 @@ class DemoApp extends LitElement {
     const lang = this._lang;
     return html`<section class="section">
       <div class="heading">${section.title}</div>
-      ${section.cards.map(
-        (config, ci) => html`<div class="card-wrap">
+      ${section.cards.map((config, ci) =>
+        config.type === HEADING_TYPE
+          ? html`<div class="heading">${config.heading}</div>`
+          : html`<div class="card-wrap">
           <demo-card .errorTitle=${t(lang, "config_error")} .hass=${this._hass} .config=${config}></demo-card>
           ${this._edit
             ? html`<div class="overlay" @click=${() => (this._dialog = { kind: "edit", section: si, index: ci, config })}>

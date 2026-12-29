@@ -9,7 +9,7 @@ echarts:
     - name: Living room
       type: line
       itemStyle:
-        color: "#5470c6"
+        color: "#1e88e5"
       areaStyle:
         color:
           type: linear
@@ -19,9 +19,9 @@ echarts:
           y2: 1
           colorStops:
             - offset: 0
-              color: "#5470c699"
+              color: "#1e88e599"
             - offset: 1
-              color: "#5470c600"
+              color: "#1e88e500"
       data:
         ha_entity: sensor.living_room_temperature
       markLine:
@@ -37,7 +37,7 @@ echarts:
               ha_entity: input_number.setpoint
     - type: line
       itemStyle:
-        color: "#91cc75"
+        color: "#66bb6a"
       areaStyle:
         color:
           type: linear
@@ -47,9 +47,9 @@ echarts:
           y2: 1
           colorStops:
             - offset: 0
-              color: "#91cc7599"
+              color: "#66bb6a99"
             - offset: 1
-              color: "#91cc7500"
+              color: "#66bb6a00"
       data:
         ha_entity: sensor.outdoor_temperature
         group:

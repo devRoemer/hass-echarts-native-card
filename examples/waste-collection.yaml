@@ -1,0 +1,157 @@
+# The next four weeks of waste collection from a calendar (source: service + calendar.get_events) as a timeline:
+# a dot per day with today pulsing, and each collection as a stem with its bin's icon and the day as a chip.
+type: custom:hass-echarts-native-card
+span:
+  start: day
+  duration: 28d
+height: 190
+echarts:
+  title:
+    text: Waste collection
+  grid:
+    top: 44
+    left: 20
+    right: 84 # room for the chip of a collection near the end
+    bottom: 22
+    outerBoundsMode: none
+  # A row per bin: 1 Residual waste, 2 Recycling, 3 Paper; 0 is the timeline.
+  yAxis:
+    min: 0
+    max: 3.4
+    show: false
+  xAxis:
+    show: false
+  tooltip:
+    show: false
+  legend:
+    show: false
+  series:
+    # The timeline: a dot per day, bigger on Mondays, with "Today" and the date of each Monday under it.
+    - name: Days
+      type: scatter
+      silent: true
+      symbolSize: "EVAL:(v) => (new Date(v[0]).getDay() === 1 ? 6 : 3)"
+      itemStyle:
+        color: "rgba(128, 128, 128, 0.45)"
+      label:
+        show: true
+        position: bottom
+        fontSize: 10
+        color: var(--secondary-text-color)
+        formatter: >-
+          EVAL:(p) => {
+            const day = new Date(p.value[0]);
+            if (day.toDateString() === new Date().toDateString()) return "Today";
+            const days = Math.round((p.value[0] - new Date().setHours(12, 0, 0, 0)) / 86400000);
+            return day.getDay() === 1 && days > 2 ? day.toLocaleDateString(hass.locale.language, { day: "numeric", month: "numeric" }) : "";
+          }
+      data:
+        ha_entity: calendar.waste_collection
+        source: service
+        service: calendar.get_events
+        service_data:
+          duration:
+            days: 28
+        map: "EVAL:() => Array.from({ length: 28 }, (_, i) => [new Date().setHours(12, 0, 0, 0) + i * 86400000, 0])"
+    # Today, pulsing.
+    - name: Today
+      type: effectScatter
+      silent: true
+      symbolSize: 9
+      rippleEffect:
+        brushType: stroke
+        scale: 2.6
+      itemStyle:
+        color: var(--primary-color)
+        borderColor: "#ffffff"
+        borderWidth: 1.5
+      data:
+        ha_entity: calendar.waste_collection
+        source: service
+        service: calendar.get_events
+        service_data:
+          duration:
+            days: 28
+        map: "EVAL:() => [[new Date().setHours(12, 0, 0, 0), 0]]"
+    # A thin bar from the timeline up to each collection, fading out towards the bottom.
+    - name: Stems
+      type: bar
+      silent: true
+      barWidth: 1.5
+      itemStyle:
+        color: { type: linear, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "rgba(128, 128, 128, 0.6)" }, { offset: 1, color: "rgba(128, 128, 128, 0.05)" }] }
+      data:
+        ha_entity: calendar.waste_collection
+        source: service
+        service: calendar.get_events
+        service_data:
+          duration:
+            days: 28
+        # Each collection at noon of its day, as high as its bin's row (0 Paper, 1 Recycling, 2 Residual waste).
+        map: >-
+          EVAL:(response) => response["calendar.waste_collection"].events.map((e) => [
+            new Date(e.start).setHours(12, 0, 0, 0),
+            [3, 2, 1][["Paper", "Recycling", "Residual waste"].indexOf(e.summary)],
+          ])
+    # A tinted circle per collection, in the bin's color.
+    - name: Circles
+      type: scatter
+      silent: true
+      symbolSize: 28
+      itemStyle:
+        color: "EVAL:(p) => ['', '#a1887f40', '#fdd83540', '#42a5f540'][p.value[1]]"
+      data:
+        ha_entity: calendar.waste_collection
+        source: service
+        service: calendar.get_events
+        service_data:
+          duration:
+            days: 28
+        # Each collection at noon of its day, as high as its bin's row (0 Paper, 1 Recycling, 2 Residual waste).
+        map: >-
+          EVAL:(response) => response["calendar.waste_collection"].events.map((e) => [
+            new Date(e.start).setHours(12, 0, 0, 0),
+            [3, 2, 1][["Paper", "Recycling", "Residual waste"].indexOf(e.summary)],
+          ])
+    # The bin's icon in the circle (Material Design Icons), with the day as a chip next to it.
+    - name: Collection
+      type: scatter
+      symbolSize: 16
+      symbol: >-
+        EVAL:(v) => [
+          "",
+          "path://M9,3V4H4V6H5V19A2,2 0 0,0 7,21H17A2,2 0 0,0 19,19V6H20V4H15V3H9M7,6H17V19H7V6M9,8V17H11V8H9M13,8V17H15V8H13Z",
+          "path://M7.17 7.91L8.9 8.91L12.08 3.42L14.33 7.31L11.73 8.81L17.19 10.27L18.66 4.81L16.06 6.31L13.81 2.41C13.26 1.45 12.03 1.12 11.08 1.68C10.81 1.83 10.58 2.05 10.41 2.31M10 20V18L3.66 18L5.9 14.1L8.5 15.6L7.04 10.14L1.57 11.6L4.17 13.1L1.92 17C1.37 17.96 1.7 19.18 2.65 19.73C2.92 19.89 3.22 19.97 3.54 20M19.06 11.5L17.32 12.5L20.5 18H16V15L12 19L16 23V20H20.5C21.61 20 22.5 19.11 22.5 18C22.5 17.69 22.42 17.38 22.28 17.11Z",
+          "path://M20,11H4V8H20M20,15H13V13H20M20,19H13V17H20M11,19H4V13H11M20.33,4.67L18.67,3L17,4.67L15.33,3L13.67,4.67L12,3L10.33,4.67L8.67,3L7,4.67L5.33,3L3.67,4.67L2,3V19A2,2 0 0,0 4,21H20A2,2 0 0,0 22,19V3L20.33,4.67Z",
+        ][v[1]]
+      itemStyle:
+        color: "EVAL:(p) => ['', '#a1887f', '#fdd835', '#42a5f5'][p.value[1]]"
+      label:
+        show: true
+        position: right
+        distance: 14
+        formatter: >-
+          EVAL:(p) => {
+            const days = Math.round((p.value[0] - new Date().setHours(12, 0, 0, 0)) / 86400000);
+            const day = days === 0 ? "Today" : days === 1 ? "Tomorrow"
+              : new Date(p.value[0]).toLocaleDateString(hass.locale.language, { weekday: "short", day: "numeric" });
+            return `{${["", "r", "w", "p"][p.value[1]]}|${day}}`;
+          }
+        # The chip: the bin's color as text on a tint of it (rich text, one style per bin).
+        rich:
+          r: { color: "#a1887f", backgroundColor: "#a1887f26", borderRadius: 4, padding: [3, 6], fontSize: 11 }
+          w: { color: "#fbc02d", backgroundColor: "#fdd83526", borderRadius: 4, padding: [3, 6], fontSize: 11 }
+          p: { color: "#42a5f5", backgroundColor: "#42a5f526", borderRadius: 4, padding: [3, 6], fontSize: 11 }
+      data:
+        ha_entity: calendar.waste_collection
+        source: service
+        service: calendar.get_events
+        service_data:
+          duration:
+            days: 28
+        # Each collection at noon of its day, as high as its bin's row (0 Paper, 1 Recycling, 2 Residual waste).
+        map: >-
+          EVAL:(response) => response["calendar.waste_collection"].events.map((e) => [
+            new Date(e.start).setHours(12, 0, 0, 0),
+            [3, 2, 1][["Paper", "Recycling", "Residual waste"].indexOf(e.summary)],
+          ])

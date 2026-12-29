@@ -1,18 +1,45 @@
-# Household power per hour as a heatmap: a row per day, newest on top.
+# Heat pump power per hour as a heatmap: a row per day, newest on top, colored from dark blue (off) to red (full power).
 type: custom:hass-echarts-native-card
 span:
   start: day
-  offset: -6d
-  duration: 7d
-height: 300
+  offset: -13d
+  duration: 14d
+height: 340
 echarts:
+  title:
+    text: Heat pump power per hour
+  grid:
+    top: 40
+    left: 10
+    right: 15
+    bottom: 40
+    outerBoundsMode: same
+    outerBoundsContain: axisLabel
+  visualMap:
+    type: continuous
+    min: 0
+    max: 2500
+    orient: horizontal
+    left: center
+    bottom: 0
+    itemWidth: 6
+    itemHeight: 200
+    text: [2500 W, 0 W]
+    textStyle:
+      color: var(--secondary-text-color)
+    inRange:
+      color: ["#10202e", "#1565c0", "#42a5f5", "#ffca28", "#fb8c00", "#e53935"]
   series:
     - name: Power
       type: heatmap
       itemStyle:
-        color: "#ef6c00"
+        borderRadius: 3
+      emphasis:
+        itemStyle:
+          borderColor: "#ffffff"
+          borderWidth: 1.5
       data:
-        ha_entity: sensor.house_power
+        ha_entity: sensor.heat_pump_power
         group:
           every: 1h
           func: avg

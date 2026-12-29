@@ -1,8 +1,12 @@
 # Where the power goes right now as a sankey: from the house to its floors to each device; a floor's flow is the sum of its devices (combine).
 type: custom:hass-echarts-native-card
 echarts:
+  title:
+    text: Power flow
   series:
     - type: sankey
+      top: 45
+      bottom: 10
       left: 10
       right: 110
       # Room between the nodes, so that the labels of small flows do not overlap.

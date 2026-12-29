@@ -1,8 +1,15 @@
 # Energy today from solar and grid as a donut, from the current state of each sensor.
 type: custom:hass-echarts-native-card
 echarts:
+  title:
+    text: Energy today
   series:
     - type: pie
+      # Rounded slices with a gap in the card color.
+      itemStyle:
+        borderRadius: 6
+        borderColor: var(--card-background-color)
+        borderWidth: 2
       radius:
         - 40%
         - 65%

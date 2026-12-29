@@ -3,9 +3,19 @@ type: custom:hass-echarts-native-card
 span:
   start: day
 echarts:
+  title:
+    text: Power by device today
   series:
     - type: treemap
       roam: false
+      top: 44
+      bottom: 8
+      # Rounded tiles with a gap in the card color.
+      itemStyle:
+        borderRadius: 6
+        borderColor: var(--card-background-color)
+        borderWidth: 2
+        gapWidth: 2
       nodeClick: false
       breadcrumb:
         show: false

@@ -3,6 +3,8 @@
 type: custom:hass-echarts-native-card
 span: 24h
 echarts:
+  title:
+    text: Outdoor temperature
   series:
     - name: Min / max
       type: custom

@@ -291,6 +291,67 @@ ENTITIES["sensor.heat_pump_cop"] = {
   every: H,
   attrs: { friendly_name: "Heat pump COP", unit_of_measurement: "", state_class: "measurement" },
 };
+// The heat pump's energy meters (total_increasing kWh): the colder the day, the more electricity it uses; the heat is
+// that times the day's COP. Each meter is the running sum of the days before plus the part of today so far.
+function dailyMeter(perDay: (day: number) => number): (t: number) => number {
+  const start = Math.floor(EPOCH / D);
+  const sums = [0];
+  const before = (day: number) => {
+    for (let d = start + sums.length - 1; d < day; d++) sums.push(sums[sums.length - 1] + perDay(d));
+    return day <= start ? 0 : sums[day - start];
+  };
+  return (t) => {
+    const day = Math.floor(t / D);
+    return round(before(day) + (perDay(day) * (((t % D) + D) % D)) / D, 3);
+  };
+}
+const electricityOf = (day: number) => Math.max(5, 15 - 1.1 * weatherOf(day));
+const heatOf = (day: number) => electricityOf(day) * (3.2 + 0.1 * weatherOf(day) + 0.25 * Math.sin(day * 5.1));
+ENTITIES["sensor.heat_pump_electricity"] = {
+  gen: dailyMeter(electricityOf),
+  every: H,
+  attrs: { friendly_name: "Heat pump electricity", unit_of_measurement: "kWh", state_class: "total_increasing", device_class: "energy" },
+  precision: 1,
+};
+ENTITIES["sensor.heat_pump_heat"] = {
+  gen: dailyMeter(heatOf),
+  every: H,
+  attrs: { friendly_name: "Heat pump heat", unit_of_measurement: "kWh", state_class: "total_increasing", device_class: "energy" },
+  precision: 1,
+};
+// The heat pump's power: more on cold days and in the cold early hours, a hot-water peak around 06:00, pauses when
+// it is mild (for the heatmap example: a pattern that differs from day to day).
+ENTITIES["sensor.heat_pump_power"] = {
+  gen: (t) => {
+    const day = Math.floor(t / D);
+    const h = hourOf(t);
+    const need = Math.max(0, 9 - weatherOf(day) - 3 * wave(t, D, -9 * H)) / 12;
+    const water = h >= 5 && h < 6 ? 2300 : 0;
+    const cycling = wave(t, (70 + 20 * Math.sin(day)) * MIN) > -0.3 ? 1 : 0.15;
+    return Math.round(water || 1400 * need * cycling);
+  },
+  every: 5 * MIN,
+  attrs: { friendly_name: "Heat pump power", unit_of_measurement: "W", state_class: "measurement", device_class: "power" },
+  precision: 0,
+};
+// A waste collection calendar (answers calendar.get_events): residual waste every other Monday, recycling every
+// other Thursday, paper every fourth Tuesday.
+ENTITIES["calendar.waste_collection"] = {
+  gen: () => "off",
+  every: D,
+  attrs: { friendly_name: "Waste collection" },
+};
+function wasteEvents(from: number, to: number): { start: string; end: string; summary: string }[] {
+  const day = (d: number) => new Date(d * D).toISOString().slice(0, 10);
+  const out = [];
+  for (let d = Math.floor(from / D); d * D < to; d++) {
+    const week = Math.floor((d + 3) / 7); // days since 1970-01-01 (a Thursday) + 3 → weeks starting on Monday
+    const weekday = (d + 3) % 7; // 0 = Monday
+    const summary = weekday === 0 && week % 2 === 0 ? "Residual waste" : weekday === 3 && week % 2 === 1 ? "Recycling" : weekday === 1 && week % 4 === 1 ? "Paper" : "";
+    if (summary && d * D >= from - D) out.push({ start: day(d), end: day(d + 1), summary });
+  }
+  return out;
+}
 const ALIASES: Record<string, string> = {
   "sensor.outdoor_temperature": "sensor.temp_outdoor",
   "sensor.grid_energy_today": "sensor.energy_grid_today",
@@ -517,6 +578,13 @@ export class MockHass {
   /** `weather.get_forecasts` with return_response, like HA: {context, response: {entity_id: {forecast: […]}}}. */
   private async callService(msg: Record<string, any>): Promise<unknown> {
     this.stats.serviceCalls++;
+    if (`${msg.domain}.${msg.service}` === "calendar.get_events" && msg.return_response) {
+      const days = msg.service_data?.duration?.days ?? 1;
+      const from = new Date().setHours(0, 0, 0, 0);
+      const response = Object.fromEntries([msg.target?.entity_id].flat().map((id) => [id, { events: wasteEvents(from, from + days * D) }]));
+      await new Promise((r) => setTimeout(r, 30));
+      return { context: { id: "mock" }, response };
+    }
     if (`${msg.domain}.${msg.service}` !== "weather.get_forecasts" || !msg.return_response) throw new Error(`unsupported service ${msg.domain}.${msg.service}`);
     const hourly = msg.service_data?.type !== "daily";
     const step = hourly ? H : D;

@@ -6,10 +6,15 @@ span:
   start: day
   duration: 2d
 echarts:
+  title:
+    text: Electricity price today and tomorrow
   series:
     - name: Price
       type: bar
       barWidth: 80%
+      itemStyle:
+        borderRadius: [2, 2, 0, 0]
+        color: { type: linear, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#1e88e5" }, { offset: 1, color: "#1e88e540" }] }
       data:
         ha_entity: sensor.electricity_price
         source: state
