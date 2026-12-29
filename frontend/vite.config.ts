@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig, transformWithEsbuild } from "vite";
 
 export default defineConfig({
