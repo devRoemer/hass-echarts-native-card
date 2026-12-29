@@ -178,3 +178,17 @@ step-5:
           ha_entity: sensor.grid_energy
           source: statistics
           stat: change
+
+# History-and-statistics
+history-and-statistics:
+  type: custom:hass-echarts-native-card
+  span: 30d
+  echarts:
+    title:
+      text: Outdoor temperature, 30 days
+    series:
+      - type: line
+        lineStyle:
+          width: 1.5
+        data:
+          ha_entity: sensor.outdoor_temperature

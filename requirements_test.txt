@@ -1,3 +1,5 @@
 pytest-homeassistant-custom-component
 # The integration depends on HA's frontend component, which needs the frontend package (not pulled in above).
 home-assistant-frontend
+# habluetooth 10 renamed recover_adapter, which the test fixtures of pytest-homeassistant-custom-component still patch.
+habluetooth<10
