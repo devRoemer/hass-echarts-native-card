@@ -5,9 +5,14 @@ span:
   offset: -6d
   duration: 7d
 echarts:
+  title:
+    text: Temperature spread per day
   series:
     - name: Outdoor
       type: boxplot
+      itemStyle:
+        color: "#1e88e533"
+        borderColor: "#1e88e5"
       data:
         ha_entity: sensor.outdoor_temperature
         group:

@@ -4,10 +4,17 @@ span:
   start: hour
   duration: 48h
 echarts:
+  title:
+    text: Temperature forecast
   series:
     - name: Forecast
       type: line
       smooth: true
+      showSymbol: false
+      itemStyle:
+        color: "#ffa726"
+      areaStyle:
+        color: { type: linear, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#ffa72666" }, { offset: 1, color: "#ffa72600" }] }
       data:
         ha_entity: weather.home
         source: service

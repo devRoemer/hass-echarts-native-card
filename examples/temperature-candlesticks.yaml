@@ -5,6 +5,8 @@ span:
   offset: -13d
   duration: 14d
 echarts:
+  title:
+    text: Outdoor temperature per day
   series:
     - name: Outdoor
       type: candlestick

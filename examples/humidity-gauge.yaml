@@ -1,10 +1,43 @@
-# The current humidity as a gauge from 0 to 100 %.
+# The current humidity as a gauge from 0 to 100 %: a ring that fills up, with the value in the middle.
 type: custom:hass-echarts-native-card
 echarts:
+  title:
+    text: Humidity
   series:
     - type: gauge
       min: 0
       max: 100
+      startAngle: 220
+      endAngle: -40
+      center: [50%, 60%]
+      radius: 80%
+      # The filled part of the ring, with a gradient; the track behind it is a faint gray.
+      progress:
+        show: true
+        roundCap: true
+        width: 14
+        itemStyle:
+          color: { type: linear, x: 0, y: 0, x2: 1, y2: 0, colorStops: [{ offset: 0, color: "#26c6da" }, { offset: 1, color: "#1e88e5" }] }
+      axisLine:
+        roundCap: true
+        lineStyle:
+          width: 14
+          color: [[1, "rgba(128, 128, 128, 0.2)"]]
+      pointer:
+        show: false
+      axisTick:
+        show: false
+      splitLine:
+        show: false
+      axisLabel:
+        show: false
+      title:
+        show: false
+      detail:
+        offsetCenter: [0, 0]
+        fontSize: 30
+        fontWeight: bold
+        color: var(--primary-text-color)
       data:
         - value:
             ha_entity: sensor.humidity

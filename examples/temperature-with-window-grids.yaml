@@ -2,19 +2,21 @@
 type: custom:hass-echarts-native-card
 span: 24h
 echarts:
+  title:
+    text: Temperature and window
   legend:
-    top: 0
+    bottom: 0
   # Fixed left and right edges, so both grids line up.
   grid:
-    - top: 36
+    - top: 44
       left: 56
       right: 15
-      bottom: 72
+      bottom: 92
       outerBoundsMode: none
     - left: 56
       right: 15
       height: 20
-      bottom: 28
+      bottom: 52
       outerBoundsMode: none
   xAxis:
     - gridIndex: 0

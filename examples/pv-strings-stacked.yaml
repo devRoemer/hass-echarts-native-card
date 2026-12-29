@@ -3,10 +3,14 @@ type: custom:hass-echarts-native-card
 span:
   start: day
 echarts:
+  title:
+    text: Solar power
   series:
     - name: East
       type: bar
       stack: total
+      itemStyle:
+        color: { type: linear, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#ffca28" }, { offset: 1, color: "#ffca28a6" }] }
       data:
         ha_entity: sensor.pv_east_power
         group:
@@ -15,6 +19,9 @@ echarts:
     - name: West
       type: bar
       stack: total
+      itemStyle:
+        borderRadius: [3, 3, 0, 0]
+        color: { type: linear, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#fb8c00" }, { offset: 1, color: "#fb8c00a6" }] }
       data:
         ha_entity: sensor.pv_west_power
         group:

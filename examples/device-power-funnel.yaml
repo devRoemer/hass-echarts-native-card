@@ -1,0 +1,46 @@
+# The appliances' average power today as a funnel, the biggest consumer on top (reduce: avg).
+type: custom:hass-echarts-native-card
+span:
+  start: day
+echarts:
+  title:
+    text: Appliances today
+  # The names are on the layers, so no legend.
+  legend:
+    show: false
+  series:
+    - type: funnel
+      top: 50
+      bottom: 10
+      sort: descending
+      minSize: 20%
+      gap: 3
+      itemStyle:
+        borderWidth: 0
+        borderRadius: 4
+      label:
+        position: inside
+        formatter: "{b}"
+        color: "#fff"
+        textBorderWidth: 0
+      data:
+        - name: Washing machine
+          value:
+            ha_entity: sensor.power_washer
+            reduce: avg
+        - name: Office
+          value:
+            ha_entity: sensor.power_office
+            reduce: avg
+        - name: Lights
+          value:
+            ha_entity: sensor.power_lights
+            reduce: avg
+        - name: Fridge
+          value:
+            ha_entity: sensor.power_fridge
+            reduce: avg
+        - name: TV
+          value:
+            ha_entity: sensor.power_tv
+            reduce: avg

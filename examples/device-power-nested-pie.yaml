@@ -1,22 +1,30 @@
 # Nested pies: each floor's average power today in the middle, its devices in the ring around it, in shades of the floor's color (reduce: avg, combine).
 type: custom:hass-echarts-native-card
+height: 300
 span:
   start: day
 echarts:
-  # The legend explains the floors (inner pie); the labels name the devices (outer ring).
+  title:
+    text: Power by floor and device
+  # The legend under the title explains the floors (inner pie); the labels name the devices (outer ring).
   legend:
+    top: 34
     data:
       - Ground floor
       - Basement
       - Upstairs
   series:
-    # Both pies share a center a little above the middle, which leaves room for the legend.
+    # Both pies share a center below the title and the legend, with room around them for the labels.
     # Inner pie: the floors, each the sum of its devices.
     - type: pie
-      center: [50%, 45%]
+      itemStyle:
+        borderRadius: 4
+        borderColor: var(--card-background-color)
+        borderWidth: 2
+      center: [50%, 57%]
       radius:
         - 0
-        - 30%
+        - 27%
       label:
         show: false
       data:
@@ -42,10 +50,14 @@ echarts:
             reduce: avg
     # Outer ring: the devices, in the same order, so each sits around its floor.
     - type: pie
-      center: [50%, 45%]
+      itemStyle:
+        borderRadius: 4
+        borderColor: var(--card-background-color)
+        borderWidth: 2
+      center: [50%, 57%]
       radius:
-        - 39%
-        - 56%
+        - 36%
+        - 51%
       label:
         formatter: "{b}\n{d} %"
       data:

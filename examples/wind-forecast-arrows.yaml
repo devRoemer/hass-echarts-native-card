@@ -4,6 +4,8 @@ span:
   start: hour
   duration: 48h
 echarts:
+  title:
+    text: Wind forecast
   yAxis:
     # The service response has no unit; write your weather entity's wind_speed_unit here and in the tooltips.
     - axisLabel:

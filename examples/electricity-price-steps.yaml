@@ -2,10 +2,15 @@
 type: custom:hass-echarts-native-card
 span: 24h
 echarts:
+  title:
+    text: Electricity price
   series:
     - name: Price
       type: line
       step: end
-      areaStyle: {}
+      itemStyle:
+        color: "#1e88e5"
+      areaStyle:
+        color: { type: linear, x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: "#1e88e566" }, { offset: 1, color: "#1e88e500" }] }
       data:
         ha_entity: sensor.electricity_price

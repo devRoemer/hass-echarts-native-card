@@ -1,9 +1,18 @@
-# Temperature and humidity on two axes (°C left, % right) with zoom: drag or pinch on the chart, or use the toolbox to zoom into a selection, zoom in and out, reset and download.
+# Temperature and humidity on two axes (°C left, % right) with their current values in the legend, and zoom: drag or
+# pinch on the chart, or use the toolbox to zoom into a selection, zoom in and out, reset and download.
 type: custom:hass-echarts-native-card
 span: 24h
 echarts:
   title:
     text: Living room climate
+  # Each legend entry with the sensor's current state, formatted like Home Assistant shows it.
+  legend:
+    bottom: 0
+    formatter: >-
+      EVAL:(name) => {
+        const id = { Temperature: "sensor.living_room_temperature", Humidity: "sensor.humidity" }[name];
+        return name + ": " + hass.formatEntityState(hass.states[id]);
+      }
   dataZoom:
     - type: inside
   yAxis:

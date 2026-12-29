@@ -1,19 +1,56 @@
-# The daily heat pump efficiency (COP) over the daily outdoor temperature for the last 60 days: one point per day.
+# The daily heat pump efficiency (COP) over the daily outdoor temperature for the last 60 days: one point per day,
+# colored by its COP, with yesterday pulsing.
 type: custom:hass-echarts-native-card
 span:
   start: day
   offset: -59d
   duration: 60d
 echarts:
+  title:
+    text: COP by outdoor temperature
+  # Color by COP (the y value): orange when low, green to blue when high.
+  visualMap:
+    show: false
+    dimension: 1
+    min: 2.5
+    max: 4.5
+    inRange:
+      color: ["#e65100", "#fdd835", "#66bb6a", "#1e88e5"]
   series:
     - name: COP
       type: scatter
-      symbolSize: 8
+      color: "#66bb6a" # for the legend; the points take their color from the visualMap
+      symbolSize: 9
+      itemStyle:
+        opacity: 0.85
       data:
         ha_entity: sensor.heat_pump_cop
         group:
           every: 1d
           func: avg
+        x:
+          ha_entity: sensor.heat_pump_outdoor_temperature
+          group:
+            every: 1d
+            func: avg
+    # The same points, but only yesterday's, with a ripple.
+    - name: Yesterday
+      type: effectScatter
+      color: var(--primary-text-color)
+      symbolSize: 11
+      rippleEffect:
+        brushType: stroke
+        scale: 2.6
+      itemStyle:
+        borderColor: "#ffffff"
+        borderWidth: 1.5
+      data:
+        ha_entity: sensor.heat_pump_cop
+        group:
+          every: 1d
+          func: avg
+        fill: null # no point on the other days (not yesterday's value carried on)
+        transform: "EVAL:(v, t) => t >= new Date().setHours(0, 0, 0, 0) - 86400000 && t < new Date().setHours(0, 0, 0, 0) ? v : null"
         x:
           ha_entity: sensor.heat_pump_outdoor_temperature
           group:
